@@ -14,19 +14,32 @@
 <body>
   <a class="skip-link" href="#main-content">Bỏ qua điều hướng</a>
 
+  {% set menus = [
+    ('overview', 'Tổng quan', [('overview', 'Theo dõi'), ('devices', 'Thiết bị')]),
+    ('schedules', 'Lịch nhắc', [('schedules', 'Lịch đã cài đặt'), ('occurrences', 'Kết quả nhắc')]),
+    ('history', 'Lịch sử', [('history', 'Hoạt động'), ('storage', 'Môi trường')]),
+    ('refill', 'Nạp thuốc', [('refill', 'Xác minh thuốc'), ('refill-audit', 'Lịch sử nạp')])
+  ] %}
   <header class="topbar">
     <a class="brand" href="#overview" aria-label="Pillbox — Tổng quan">Pillbox</a>
     <nav class="main-nav" aria-label="Điều hướng chính">
-      <button class="nav-item active" data-view="overview" aria-current="page">Tổng quan</button>
-      <button class="nav-item" data-view="schedules">Lịch nhắc</button>
-      <button class="nav-item" data-view="history">Lịch sử</button>
-      <button class="nav-item caregiver-control" data-view="refill">Nạp thuốc</button>
+      {% for parent, label, children in menus %}
+      <button class="nav-item{% if loop.first %} active{% endif %}{% if parent == 'refill' %} caregiver-control{% endif %}" data-view="{{ parent }}"{% if loop.first %} aria-current="page"{% endif %}>{{ label }}</button>
+      {% endfor %}
     </nav>
     <div class="topbar-end"><span id="connection" class="connection"><i></i>Đang kết nối</span><button id="settings-open" class="account-button" aria-label="Cài đặt truy cập">Tài khoản</button></div>
   </header>
 
   <div class="contextbar">
-    <div class="subnav" aria-label="Chế độ xem"><button class="subnav-item active" data-view="overview">Theo dõi</button><button class="subnav-item" data-view="devices">Thiết bị</button></div>
+    {% for parent, label, children in menus %}
+    {% if children|length >= 2 %}
+    <nav class="subnav" data-parent="{{ parent }}" aria-label="{{ label }}"{% if parent != 'overview' %} hidden{% endif %}>
+      {% for child, title in children %}
+      <button class="subnav-item" data-view="{{ child }}" aria-controls="view-{{ child }}">{{ title }}</button>
+      {% endfor %}
+    </nav>
+    {% endif %}
+    {% endfor %}
     <label class="device-picker"><span>Hộp thuốc</span><select id="device" aria-label="Chọn hộp thuốc"><option>PB01</option><option>PB02</option></select></label>
   </div>
 
@@ -48,13 +61,19 @@
     <div id="view-schedules" class="view" hidden>
       <div class="page-heading"><div><h1>Lịch nhắc thuốc</h1></div><span class="tag neutral">Giờ Việt Nam</span></div>
       <section class="surface section-block standalone"><div class="section-heading"><h2>Lịch đã cài đặt</h2><span id="schedule-count" class="small muted"></span></div><div class="table-wrap"><table><thead><tr><th>Lịch</th><th>Ngăn</th><th>Thuốc</th><th>Giờ nhắc</th><th>Trạng thái</th></tr></thead><tbody id="schedules"></tbody></table></div></section>
-      <section class="surface section-block standalone"><div class="section-heading"><h2>Kết quả từng lần nhắc</h2></div><div id="occurrences"></div><nav id="occurrences-pagination" class="pagination" aria-label="Phân trang kết quả"></nav></section>
+    </div>
+    <div id="view-occurrences" class="view" hidden>
+      <div class="page-heading"><h1>Kết quả từng lần nhắc</h1></div>
+      <section class="surface section-block standalone"><div id="occurrences"></div><nav id="occurrences-pagination" class="pagination" aria-label="Phân trang kết quả"></nav></section>
     </div>
 
     <div id="view-history" class="view" hidden>
       <div class="page-heading"><div><h1>Lịch sử hoạt động</h1></div></div>
       <section class="surface section-block standalone"><div class="section-heading"><h2>Mở ngăn & cảnh báo</h2></div><div class="table-wrap"><table><thead><tr><th>Thời gian</th><th>Hoạt động</th><th>Lịch / ngăn</th><th>Trễ</th></tr></thead><tbody id="events"></tbody></table></div><nav id="events-pagination" class="pagination" aria-label="Phân trang lịch sử"></nav></section>
-      <section id="environment" class="surface section-block standalone"><h2>Môi trường bảo quản</h2><p class="empty">Chưa có dữ liệu cảm biến.</p></section>
+    </div>
+    <div id="view-storage" class="view" hidden>
+      <div class="page-heading"><h1>Môi trường bảo quản</h1></div>
+      <section id="environment" class="surface section-block standalone"><p class="empty">Chưa có dữ liệu cảm biến.</p></section>
       <section class="surface section-block standalone"><div class="section-heading"><h2>Biểu đồ môi trường</h2><label>Khoảng thời gian <select id="history-hours"><option value="1">1 giờ</option><option value="24">24 giờ</option></select></label></div><div id="environment-chart" aria-live="polite"><p class="empty">Chưa có dữ liệu.</p></div></section>
     </div>
 
@@ -79,7 +98,10 @@
         <p id="refill-result" class="inline-message" role="status" hidden></p>
         <p id="refill-session" class="inline-message" role="status" hidden></p>
       </section>
-      <section class="surface section-block standalone"><div class="section-heading"><h2>Lịch sử nạp thuốc</h2></div><div id="audit"></div><nav id="audit-pagination" class="pagination" aria-label="Phân trang nạp thuốc"></nav></section>
+    </div>
+    <div id="view-refill-audit" class="view" hidden>
+      <div class="page-heading"><h1>Lịch sử nạp thuốc</h1></div>
+      <section class="surface section-block standalone"><div id="audit"></div><nav id="audit-pagination" class="pagination" aria-label="Phân trang nạp thuốc"></nav></section>
     </div>
 
     <div id="view-devices" class="view" hidden>
@@ -149,8 +171,8 @@
     <div class="play-actions"><button id="play-remind" class="button secondary">Thử nhắc thuốc</button><button id="play-alert" class="button secondary">Thử cảnh báo</button><button id="play-mute" class="button secondary">Tắt báo mô phỏng</button></div>
   </dialog>
   <dialog id="settings-dialog"><div class="dialog-heading"><h2>Truy cập hệ thống</h2><button id="settings-close" class="icon-button" aria-label="Đóng">×</button></div><p id="session" class="section-note">Đang kiểm tra kết nối…</p><form id="login-form"><label>Tài khoản<input id="username" autocomplete="username" required></label><label>Mật khẩu<input id="password" type="password" autocomplete="current-password" required></label><button id="login" class="button primary" type="submit">Đăng nhập</button></form><button id="logout" class="button secondary" hidden>Đăng xuất</button><p id="login-result" class="inline-message" role="status" aria-live="polite" hidden></p></dialog>
-  <script src="/static/dashboard.js?v=center-led-1"></script>
+  <script src="/static/dashboard.js?v=context-menu-1"></script>
   <script src="/static/pillbox-css-model.js?v=slot-input-1"></script>
-  <script type="module" src="/static/pillbox-model.js?v=center-led-1" onerror="window.mountCssPillbox()"></script>
+  <script type="module" src="/static/pillbox-model.js?v=refill-top-led-1" onerror="window.mountCssPillbox()"></script>
 </body>
 </html>

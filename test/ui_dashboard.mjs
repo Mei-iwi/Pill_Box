@@ -154,10 +154,12 @@ try {
   await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 650, deviceScaleFactor: 1, mobile: false });
   await checkStickyBars();
   await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1050, deviceScaleFactor: 1, mobile: false });
-  for (const view of ['schedules', 'history', 'refill', 'devices']) {
-    await evaluate(`document.querySelector('[data-view="${view}"]').click()`);
-    assert(await evaluate(`!document.querySelector('#view-${view}').hidden`), 'Navigation: ' + view);
-    assert.equal(await evaluate("document.querySelectorAll('.view:not([hidden])').length"), 1);
+  for (const [parent, child] of [['overview','devices'], ['schedules','occurrences'], ['history','storage'], ['refill','refill-audit']]) {
+    await evaluate(`document.querySelector('.main-nav [data-view="${parent}"]').click()`);
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.subnav:not([hidden]) [data-view]'), b => b.dataset.view)"), [parent, child]);
+    await evaluate(`document.querySelector('.subnav:not([hidden]) [data-view="${child}"]').click()`);
+    assert.equal(await evaluate("document.querySelector('.main-nav [aria-current=page]').dataset.view"), parent);
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.view:not([hidden])'), v => v.id)"), ['view-' + child]);
   }
   // Read-only fixture responses exercise page buttons without creating fake live records.
   await evaluate(`
@@ -181,7 +183,7 @@ try {
     load();
   `);
   await until("document.querySelector('#events-pagination [data-page=\"2\"]')");
-  for(const [name,view] of [['events','history'],['occurrences','schedules'],['audit','refill'],['commands','devices']]){
+  for(const [name,view] of [['events','history'],['occurrences','occurrences'],['audit','refill-audit'],['commands','devices']]){
     await evaluate(`document.querySelector('[data-view="${view}"]').click()`);
     await evaluate(`document.querySelector('#${name}-pagination [data-page="2"]').click()`);
     await until(`document.querySelector('#${name}-pagination [aria-current=page]')?.textContent==='2'`);

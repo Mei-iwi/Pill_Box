@@ -29,10 +29,11 @@ try {
   await call('Emulation.setDeviceMetricsOverride',{width:1440,height:1050,deviceScaleFactor:1,mobile:false});
   await screenshot('.pio/local-accounts-desktop.png');
   await evaluate('document.querySelector("[data-view=history]").click()');
+  await evaluate('document.querySelector(".subnav:not([hidden]) [data-view=storage]").click()');
   await until('document.querySelectorAll("#environment-chart svg").length===2');
   await evaluate('document.querySelector("#history-hours").value="24";document.querySelector("#history-hours").dispatchEvent(new Event("change"))');
   await screenshot('.pio/lab-history-desktop.png');
-  await evaluate('document.querySelector("[data-view=devices]").click()');
+  await evaluate('document.querySelector(".main-nav [data-view=overview]").click();document.querySelector(".subnav:not([hidden]) [data-view=devices]").click()');
   await until('!document.querySelector("#simulator-panel").hidden');
   assert.equal(await evaluate('document.querySelectorAll("[data-simulator]").length'),10);
   await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});

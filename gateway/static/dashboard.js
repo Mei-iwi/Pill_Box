@@ -29,7 +29,13 @@ Object.assign(labels, {REFILL_OPEN:'Mở ngăn nạp thuốc', BEGIN_REFILL:'B�
   REFILL_OPEN_REQUIRED:'Chưa ghi nhận mở đúng ngăn trong phiên nạp.', VERIFICATION_REQUIRED:'Vui lòng xác minh mã trước.',
   OPEN:'Cần xử lý', ACKNOWLEDGED:'Đã tiếp nhận', RESOLVED:'Đã xử lý'});
 const roleLabels = { family: 'Gia đình', nurse: 'Người chăm sóc', admin: 'Quản trị' };
-const views = ['overview', 'schedules', 'history', 'refill', 'devices'];
+const mainMenuButtons = document.querySelectorAll('.main-nav [data-view]');
+const submenus = document.querySelectorAll('.subnav[data-parent]');
+const menuParents = new Map();
+for (const button of mainMenuButtons) menuParents.set(button.dataset.view, button.dataset.view);
+for (const menu of submenus) {
+  for (const button of menu.querySelectorAll('[data-view]')) menuParents.set(button.dataset.view, menu.dataset.parent);
+}
 let verification = null, verificationContext = '', expiresAt = 0;
 let loading = false, refreshQueued = false, caregiver = true, authPrompted = false;
 let currentView = 'overview', knownDevices = [], currentSlots = [], lastCommandId = null;
@@ -76,20 +82,29 @@ function message(selector, text, kind = '') {
   element.classList.remove('success', 'danger');
   if (kind) element.classList.add(kind);
 }
+function markCurrent(button, active) {
+  button.classList.toggle('active', active);
+  if (active) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
+}
 function showView(view, updateHash = true) {
-  if (!views.includes(view) || (view === 'refill' && !caregiver)) view = 'overview';
+  if (menuParents.get(view) === 'refill' && !caregiver) {
+    view = 'overview';
+    history.replaceState(null, '', '#overview');
+  }
+  if (!menuParents.has(view)) view = 'overview';
+  const parent = menuParents.get(view);
   if (view !== 'refill') stopScanner();
+  const changed = currentView !== view;
   currentView = view;
-  for (const name of views) $('#view-' + name).hidden = name !== view;
-  document.querySelectorAll('.main-nav [data-view]').forEach(button => {
-    const active = button.dataset.view === (view === 'devices' ? 'overview' : view);
-    button.classList.toggle('active', active);
-    if (active) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
-  });
-  document.querySelectorAll('.subnav [data-view]').forEach(button =>
-    button.classList.toggle('active', button.dataset.view === (view === 'devices' ? 'devices' : 'overview'))
-  );
-  if (updateHash && location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
+  for (const panel of document.querySelectorAll('.view')) panel.hidden = panel.id !== 'view-' + view;
+  for (const button of mainMenuButtons) markCurrent(button, button.dataset.view === parent);
+  for (const menu of submenus) {
+    menu.hidden = menu.dataset.parent !== parent;
+    for (const button of menu.querySelectorAll('[data-view]')) markCurrent(button, button.dataset.view === view);
+  }
+  if (updateHash && location.hash !== '#' + view) history.pushState(null, '', '#' + view);
+  if (changed) window.scrollTo(0, 0);
+  if (view === 'storage' && bootstrapReady) loadHistory();
 }
 async function api(url, body) {
   const controller = new AbortController();
@@ -331,7 +346,7 @@ function renderPagination(name, result) {
 }
 
 async function loadHistory(force = false) {
-  if (currentView !== 'history' || historyLoading || accessBlocked || loginInProgress) return;
+  if (currentView !== 'storage' || historyLoading || accessBlocked || loginInProgress) return;
   const device = selected(), version = authVersion, hours = $('#history-hours').value;
   const key = device + ':' + hours + ':' + version;
   if (!force && key === historyKey && Date.now() - historyFetchedAt < 10000) return;
@@ -382,7 +397,7 @@ function renderSession(session) {
   $('#play-camera').hidden = !caregiver;
   $('#actor-field').hidden = session.auth_enabled;
   if (session.auth_enabled) $('#actor').value = session.identity.actor_id;
-  if (!caregiver && currentView === 'refill') showView('overview');
+  if (!caregiver && menuParents.get(currentView) === 'refill') showView(currentView, false);
 }
 async function load() {
   if (loginInProgress) { refreshQueued = true; return; }

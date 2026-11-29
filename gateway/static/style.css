@@ -129,3 +129,5 @@ button.reminder-on::before {
   background: #ffcf00;
   box-shadow: 0 0 5px #b78600;
 }
+
+.contextbar .device-picker { margin-inline-start: auto; }
