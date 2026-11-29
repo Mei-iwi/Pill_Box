@@ -167,6 +167,12 @@ def create_app(test_config=None):
     init_db(db_path)
     configure_auth(app, test_config)
 
+    @app.after_request
+    def module_content_type(response):
+        if request.endpoint == "static" and request.path.endswith((".js", ".mjs")) and response.status_code < 400:
+            response.mimetype = "text/javascript"
+        return response
+
     @app.before_request
     def json_object():
         if request.method == "POST" and not isinstance(
@@ -281,7 +287,25 @@ def create_app(test_config=None):
                         (device_id,),
                     )
                 )
+                reminder_mask = 0
+                if device["status"] == "online" and device["state"] in ("REMINDING", "ALERT"):
+                    if device["state"] == "REMINDING":
+                        reminder_mask = device["led_mask"] or 0
+                    # Wokwi can replay the same RTC date after a reboot. The historical
+                    # outcome for that date may already be complete in an older boot.
+                    for row in db.execute(
+                        """SELECT DISTINCT r.slot_id FROM medication_events r
+                           WHERE r.device_id=? AND r.boot_id=? AND r.event='REMINDER_STARTED'
+                           AND r.slot_id BETWEEN 1 AND 3 AND NOT EXISTS (
+                               SELECT 1 FROM medication_events e
+                               WHERE e.device_id=r.device_id AND e.boot_id=r.boot_id
+                               AND e.slot_id=r.slot_id AND e.occurrence_id IS r.occurrence_id AND e.seq>r.seq
+                               AND e.event IN ('TAKEN_ON_TIME','TAKEN_LATE','MISSED'))""",
+                        (device_id, device["boot_id"]),
+                    ):
+                        reminder_mask |= 1 << (row["slot_id"] - 1)
                 result = {
+                    "reminder_mask": reminder_mask,
                     "devices": devices,
                     "device": device,
                     "events": events,
@@ -431,6 +455,7 @@ def create_app(test_config=None):
             "CLEAR_ALERT",
             "REQUEST_STATUS",
             "UPDATE_SCHEDULE",
+            "OPEN_SLOT",
         }:
             return jsonify({"error": "unsupported command"}), 400
         db = connect(app.config["DB_PATH"])
@@ -441,6 +466,16 @@ def create_app(test_config=None):
         if not exists:
             return jsonify({"error": "device not found"}), 404
         normalized = {"command": command}
+        if command == "OPEN_SLOT":
+            slot = body.get("slot_id")
+            if type(slot) is not int or slot not in (1, 2, 3):
+                return jsonify(error="invalid slot"), 400
+            with connect(app.config["DB_PATH"]) as db:
+                device = db.execute("SELECT * FROM devices WHERE device_id=?", (device_id,)).fetchone()
+            if availability(dict(device))["status"] != "online":
+                return jsonify(error="device offline"), 409
+            normalized["slot_id"] = slot
+
         if command == "UPDATE_SCHEDULE":
             if (
                 not isinstance(body.get("schedule_id"), str)

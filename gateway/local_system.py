@@ -12,12 +12,12 @@ from types import SimpleNamespace
 
 from flask import g, jsonify, request
 
-from .accounts import DEFAULT_PATH, create_accounts
+from .accounts import DEFAULT_PATH, create_accounts, seed_local_passwords
 from .config import load_environment, project_path
 from .app import create_app
 from .db import connect, init_db
 from .mqtt_service import store_message
-from .sample_data import DEVICE_IDS
+from .sample_data import DEVICE_IDS, seed_care_dataset
 
 LOGGER = logging.getLogger(__name__)
 LOCAL_TIME = timezone(timedelta(hours=7))
@@ -142,6 +142,8 @@ class LocalFleet:
                     box["refill"] = dict(command)
             elif name == "END_REFILL":
                 box["refill"] = None
+            elif name == "OPEN_SLOT":
+                self.action(did, "open" + str(command["slot_id"]), source="model")
             elif name == "CLEAR_ALERT":
                 box["state"] = "IDLE"
             elif name == "UPDATE_SCHEDULE":
@@ -159,7 +161,7 @@ class LocalFleet:
             )
         return SimpleNamespace(rc=0)
 
-    def action(self, did, action):
+    def action(self, did, action, source=None):
         with self.lock:
             box = self.boxes[did]
             if action == "online":
@@ -192,7 +194,7 @@ class LocalFleet:
                         did,
                         "REFILL_OPEN",
                         slot,
-                        refill_session_id=refill["refill_session_id"],
+                        refill_session_id=refill["refill_session_id"], open_source=source,
                     )
                 elif box["pending"] and slot == 1:
                     box["state"] = "IDLE"
@@ -201,7 +203,7 @@ class LocalFleet:
                         "TAKEN_LATE" if box["missed"] else "TAKEN_ON_TIME",
                         1,
                         box["pending"],
-                        delay_minutes=20 if box["missed"] else 0,
+                        delay_minutes=20 if box["missed"] else 0, open_source=source,
                     )
                     box["pending"] = None
                 else:
@@ -210,7 +212,7 @@ class LocalFleet:
                         did,
                         "WRONG_SLOT" if box["pending"] else "UNSCHEDULED_OPEN",
                         slot,
-                        box["pending"],
+                        box["pending"], open_source=source,
                     )
             elif action in ("hot", "normal", "sensor"):
                 box["storage"] = {
@@ -307,6 +309,20 @@ def create_local_app(path, identities, demo_admin=False):
     return app
 
 
+def prepare_local_data(path, auth_path):
+    if os.getenv("PILLBOX_DEPLOYMENT") == "care":
+        raise ValueError("Care deployments require MQTT mode")
+    init_db(path, defaults=False)
+    with connect(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM app_settings WHERE key='local_stock_v1'").fetchone():
+            seed_care_dataset(db)
+            db.execute("INSERT INTO app_settings VALUES ('local_stock_v1','1')")
+        identities = create_accounts(auth_path, complete_local=True)
+        seed_local_passwords(db, identities, path)
+    return identities
+
+
 def main(argv=None):
     load_environment()
     parser = argparse.ArgumentParser(description=__doc__)
@@ -318,21 +334,8 @@ def main(argv=None):
     # This mode never connects the dataset to an external broker.
     os.environ["PILLBOX_MQTT_AUTOSTART"] = "0"
     path = project_path(args.db)
-    init_db(path)
-    with connect(path) as db:
-        profile = db.execute(
-            "SELECT value FROM app_settings WHERE key='dataset_profile'"
-        ).fetchone()
-    if not profile:
-        parser.error(
-            "Run python -m gateway.reset_data --db "
-            + str(path)
-            + " --realistic first (backs up existing data)."
-        )
     auth_path = project_path(os.getenv("PILLBOX_AUTH_FILE") or DEFAULT_PATH)
-    bind = os.getenv("PILLBOX_BIND", "127.0.0.1")
-    demo_admin = os.getenv("PILLBOX_LOCAL_LOGIN", "0") == "0" and bind in ("127.0.0.1", "localhost", "::1") and os.getenv("PILLBOX_DEPLOYMENT") != "care"
-    app = create_local_app(path, create_accounts(auth_path), demo_admin=demo_admin)
+    app = create_local_app(path, prepare_local_data(path, auth_path))
     fleet = app.extensions["local_fleet"]
     fleet.start()
     bind = os.getenv("PILLBOX_BIND", "127.0.0.1")

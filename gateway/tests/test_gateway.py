@@ -1,6 +1,8 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
+from werkzeug.security import generate_password_hash
 from pathlib import Path
 
 from gateway.app import create_app
@@ -34,6 +36,34 @@ class GatewayTests(unittest.TestCase):
             {"DB_PATH": self.tmp.name, "MQTT_CLIENT": self.mqtt}
         ).test_client()
 
+    def test_board_leds_follow_fresh_heartbeat_and_clear_on_new_boot(self):
+        topic = "pillbox/PB01/heartbeat"
+        def send(seq, boot, **fields):
+            payload = dict(device_id="PB01", status="online", boot_id=boot, seq=seq, **fields)
+            store_message(topic, validate_message(topic, json.dumps(payload)), self.tmp.name)
+            return self.app.get("/api/devices/PB01/live").json["device"]["led_mask"]
+
+        self.assertEqual(send(5, "first", led_mask=2), 2)
+        self.assertEqual(send(4, "first", led_mask=4), 2)
+        self.assertEqual(send(6, "first", led_mask=0), 0)
+        self.assertIsNone(send(1, "second"))
+        with self.assertRaises(ValueError):
+            send(2, "second", led_mask=8)
+
+    def test_due_light_uses_current_boot_when_led_mask_is_zero(self):
+        def emit(kind, seq, boot, **extra):
+            packet = dict(device_id="PB01", seq=seq, boot_id=boot, **extra)
+            store_message("pillbox/PB01/" + kind, packet, self.tmp.name)
+        def light():
+            return self.app.get("/api/devices/PB01/live").json["reminder_mask"]
+        occurrence = dict(slot_id=1, schedule_id="S1", occurrence_id="PB01:S1:20261110")
+        emit("event", 1, "old", event="TAKEN_ON_TIME", **occurrence)
+        emit("heartbeat", 1, "new", state="REMINDING", led_mask=0)
+        emit("event", 2, "new", event="REMINDER_STARTED", device_state="REMINDING", **occurrence)
+        self.assertEqual(light(), 1)
+        emit("event", 3, "new", event="TAKEN_ON_TIME", device_state="ALERT", **occurrence)
+        self.assertEqual(light(), 0)
+
     def test_valid_event_and_duplicate(self):
         payload = {
             "device_id": "PB01",
@@ -50,6 +80,28 @@ class GatewayTests(unittest.TestCase):
     def test_invalid_json(self):
         with self.assertRaises(ValueError):
             validate_message("pillbox/PB01/event", "{")
+
+    def test_module_mime_independent_of_os(self):
+        with patch("mimetypes.guess_type", return_value=("text/plain", None)):
+            for asset in ("pillbox-model.js", "vendor/three.module.min.js", "vendor/three.core.min.js"):
+                with self.app.get("/static/" + asset) as response:
+                    self.assertEqual((response.status_code, response.mimetype), (200, "text/javascript"))
+
+    def test_web_session_enforces_device_and_role(self):
+        identities = {"x"*24: dict(actor_id="FAMILY01", role="family", devices=["PB01"])}
+        client = create_app(dict(DB_PATH=self.tmp.name, AUTH_IDENTITIES=identities)).test_client()
+        with connect(self.tmp.name) as db:
+            db.execute("INSERT INTO web_passwords VALUES (?,?)",
+                       ("FAMILY01", generate_password_hash("example-password", method="pbkdf2:sha256")))
+        self.assertEqual(client.get("/api/devices").status_code, 401)
+        self.assertEqual(client.post("/auth/login", json=dict(username="FAMILY01", password="wrong")).status_code, 401)
+        self.assertEqual(client.post("/auth/login", json=dict(username="FAMILY01", password="example-password")).status_code, 200)
+        self.assertEqual(client.get("/api/session").json["identity"]["actor_id"], "FAMILY01")
+        self.assertEqual(client.get("/api/devices/PB01/live").status_code, 200)
+        self.assertEqual(client.get("/api/devices/PB02/live").status_code, 403)
+        self.assertEqual(client.post("/api/refill/verify", json={}).status_code, 403)
+        self.assertEqual(client.post("/auth/logout", json={}).status_code, 200)
+        self.assertEqual(client.get("/api/devices").status_code, 401)
 
     def test_local_demo_admin_needs_no_key_and_is_limited_to_loopback(self):
         identities={'a'*24:{'actor_id':'FAMILY01','role':'family','devices':['PB01']}}

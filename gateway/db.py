@@ -28,13 +28,14 @@ def connect(path=None):
     return connection
 
 
-def init_db(path=None):
+def init_db(path=None, *, defaults=True):
     db = connect(path)
     db.execute("PRAGMA journal_mode=WAL")
     db.executescript(SCHEMA)
     migrate(db)
     db.commit()
-    seed_defaults(db)
+    if defaults:
+        seed_defaults(db)
     db.commit()
     db.close()
 
@@ -101,10 +102,11 @@ def migrate(db):
             "device_epoch_local": "INTEGER",
             "utc_synced": "INTEGER NOT NULL DEFAULT 0",
             "wifi_rssi": "INTEGER",
+            "led_mask": "INTEGER",
             "ip_address": "TEXT",
         },
         "schedules": {"medication_code": "TEXT"},
-        "slot_assignments": {"version": "INTEGER NOT NULL DEFAULT 1"},
+        "slot_assignments": {"version": "INTEGER NOT NULL DEFAULT 1", "sample_quantity": "INTEGER"},
         "environment_readings": {
             "sampled_at": "TEXT",
             "boot_id": "TEXT",
@@ -134,6 +136,7 @@ def migrate(db):
             SELECT id,device_id,seq,event,slot_id,schedule_id,scheduled_minute,occurred_minute,delay_minutes,received_at FROM medication_events_legacy""")
         # Keep the original table as a migration backup.
     db.executescript("""
+        CREATE INDEX IF NOT EXISTS event_boot_occurrence ON medication_events(device_id,boot_id,slot_id,occurrence_id,seq);
         CREATE INDEX IF NOT EXISTS event_device_time ON medication_events(device_id,received_at);
         CREATE INDEX IF NOT EXISTS environment_device_boot_seq ON environment_readings(device_id,boot_id,seq);
         CREATE TABLE IF NOT EXISTS command_requests (
@@ -169,6 +172,8 @@ def migrate(db):
         r[1] for r in db.execute("PRAGMA table_info(medication_events)")
     }:
         db.execute("ALTER TABLE medication_events ADD COLUMN refill_session_id TEXT")
+    if "open_source" not in {r[1] for r in db.execute("PRAGMA table_info(medication_events)")} :
+        db.execute("ALTER TABLE medication_events ADD COLUMN open_source TEXT")
     from .rule_engine import initialize_rules
 
     initialize_rules(db)

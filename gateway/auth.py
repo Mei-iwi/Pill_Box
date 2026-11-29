@@ -7,7 +7,9 @@ import json
 import os
 import secrets
 
-from flask import g, jsonify, request
+from datetime import timedelta
+from flask import g, jsonify, request, session
+from werkzeug.security import check_password_hash
 
 from .db import connect
 
@@ -15,8 +17,11 @@ from .db import connect
 def configure_auth(app, test_config):
     identities = (test_config or {}).get("AUTH_IDENTITIES")
     if identities is None and os.getenv("PILLBOX_AUTH_FILE"):
-        with open(os.environ["PILLBOX_AUTH_FILE"], encoding="utf-8") as source:
+        with open(os.environ["PILLBOX_AUTH_FILE"], encoding="utf-8-sig") as source:
             identities = json.load(source)
+    if identities is None and test_config is None and os.getenv("PILLBOX_DEPLOYMENT") != "care":
+        from .accounts import create_accounts
+        identities = create_accounts()
     if identities is not None:
         if not isinstance(identities, dict) or not identities:
             raise ValueError("Auth identities must be a nonempty token mapping")
@@ -34,6 +39,33 @@ def configure_auth(app, test_config):
     if os.getenv("PILLBOX_DEPLOYMENT") == "care" and identities is None:
         raise ValueError("care deployment requires PILLBOX_AUTH_FILE")
 
+    users = {item["actor_id"]: item for item in (identities or {}).values()}
+    app.secret_key = secrets.token_bytes(32)
+    app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Strict",
+                      SESSION_COOKIE_SECURE=os.getenv("PILLBOX_DEPLOYMENT") == "care",
+                      PERMANENT_SESSION_LIFETIME=timedelta(hours=8))
+
+    @app.post("/auth/login")
+    def login():
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            return jsonify(error="JSON object required"), 400
+        name, password = body.get("username"), body.get("password")
+        if isinstance(name, str) and name in users and isinstance(password, str):
+            with connect(app.config["DB_PATH"]) as db:
+                row = db.execute("SELECT password_hash FROM web_passwords WHERE actor_id=?", (name,)).fetchone()
+            if row and check_password_hash(row[0], password):
+                session.clear()
+                session["actor_id"] = name
+                session.permanent = True
+                return jsonify(ok=True)
+        return jsonify(error="invalid credentials"), 401
+
+    @app.post("/auth/logout")
+    def logout():
+        session.clear()
+        return jsonify(ok=True)
+
     @app.before_request
     def authorize():
         g.identity = None
@@ -44,7 +76,7 @@ def configure_auth(app, test_config):
             return None
         authorization = request.headers.get("Authorization", "")
         token = authorization[7:] if authorization.startswith("Bearer ") else ""
-        g.identity = next(
+        g.identity = users.get(session.get("actor_id")) if not authorization else next(
             (
                 identity
                 for known, identity in identities.items()

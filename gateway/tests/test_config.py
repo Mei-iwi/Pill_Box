@@ -151,7 +151,7 @@ class EnvironmentTests(unittest.TestCase):
             )
         app = Mock()
         app.extensions = {"local_fleet": Mock()}
-        identities = {"token": {"role": "admin"}}
+        identities = {"token": {"role": "admin", "actor_id": "ADMIN01"}}
         env = {
             "PILLBOX_DB": str(self.root / "wrong.db"),
             "PORT": "5010",
@@ -169,8 +169,8 @@ class EnvironmentTests(unittest.TestCase):
         ):
             main(["--db", str(database), "--port", "5011"])
             self.assertEqual(os.environ["PILLBOX_MQTT_AUTOSTART"], "0")
-            accounts.assert_called_once_with(self.root / "custom-auth.json")
-            create.assert_called_once_with(database, identities, demo_admin=True)
+            accounts.assert_called_once_with(self.root / "custom-auth.json", complete_local=True)
+            create.assert_called_once_with(database, identities)
             app.run.assert_called_once_with(
                 host="127.0.0.1",
                 port=5011,

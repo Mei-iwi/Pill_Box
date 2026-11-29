@@ -88,6 +88,7 @@ def validate_message(topic, payload):
             "refill events require session identity and no medication occurrence"
         )
     for key, maximum in (
+        ("led_mask", 7),
         ("uptime_ms", 4294967295),
         ("device_local_minute", 1439),
         ("device_epoch_local", 4102444800),
@@ -250,6 +251,7 @@ def touch_device(db, message, state=None, status="online", storage=None):
                 last_seq=0,
                 state=None,
                 storage_status="PENDING",
+                led_mask=None,
                 device_uptime_ms=None,
                 device_local_minute=None,
                 device_epoch_local=None,
@@ -262,6 +264,7 @@ def touch_device(db, message, state=None, status="online", storage=None):
         if storage is not None:
             fields["storage_status"] = storage
         for key, column in (
+            ("led_mask", "led_mask"),
             ("uptime_ms", "device_uptime_ms"),
             ("utc_synced", "utc_synced"),
             ("wifi_rssi", "wifi_rssi"),
@@ -384,6 +387,9 @@ def _store_message(topic, message, db):
                 message.get("device_time_quality", "legacy"),
             ),
         ).rowcount
+        if inserted and message.get("open_source") in ("button", "model"):
+            db.execute("UPDATE medication_events SET open_source=? WHERE device_id=? AND boot_id=? AND seq=?",
+                       (message["open_source"], device_id, message["boot_id"], message["seq"]))
         if inserted and message["event"] == "REFILL_OPEN":
             db.execute(
                 "UPDATE medication_events SET refill_session_id=? WHERE event_id=?",

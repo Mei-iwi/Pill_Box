@@ -45,6 +45,19 @@ class LocalSystemTests(unittest.TestCase):
         with connect(self.path) as db:
             return db.execute(sql).fetchone()[0]
 
+    def test_model_open_uses_device_verdict_and_role(self):
+        url = "/api/devices/PB01/commands"
+        self.action("remind")
+        self.assertEqual(self.post(url, dict(command="OPEN_SLOT", slot_id=2), "FAMILY01").status_code, 403)
+        self.assertEqual(self.post(url, dict(command="OPEN_SLOT", slot_id=4)).status_code, 400)
+        for slot in (2, 1):
+            self.assertEqual(self.post(url, dict(command="OPEN_SLOT", slot_id=slot)).status_code, 202)
+        with connect(self.path) as db:
+            rows = db.execute("SELECT event,slot_id FROM medication_events WHERE open_source='model' ORDER BY id").fetchall()
+        self.assertEqual([tuple(row) for row in rows], [("WRONG_SLOT", 2), ("TAKEN_ON_TIME", 1)])
+        self.action("offline")
+        self.assertEqual(self.post(url, dict(command="OPEN_SLOT", slot_id=1)).status_code, 409)
+
     def test_dataset_survives_restart_without_legacy_seed(self):
         init_db(self.path)
         self.assertEqual(self.scalar("SELECT count(*) FROM devices"), 6)

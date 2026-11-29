@@ -1,5 +1,6 @@
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS web_passwords (actor_id TEXT PRIMARY KEY, password_hash TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS devices (
     device_id TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'offline', state TEXT,
     last_seen TEXT, last_seq INTEGER DEFAULT 0

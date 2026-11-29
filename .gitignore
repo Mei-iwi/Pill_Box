@@ -12,6 +12,7 @@ include/config/Secrets.h
 !.env.example
 !.env.*.example
 gateway/auth.local.json
+*.initial-password
 gateway/data/*.db
 gateway/data/*.db-wal
 gateway/data/*.db-shm
