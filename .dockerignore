@@ -3,6 +3,8 @@
 .venv
 **/data
 **/__pycache__
+**/.ruff_cache
+**/.pytest_cache
 **/Secrets.h
 **/auth.local.json
 **/*.initial-password
