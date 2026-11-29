@@ -5,26 +5,26 @@ const source = await readFile('test/ui_dashboard.mjs', 'utf8');
 // Reuse CDP transport only; do not run the existing dashboard smoke scenario.
 const helpers = source.slice(0, source.indexOf('async function checkStickyBars()'));
 const scenario = `
-async function login(actor) {
+async function login(actor, username) {
   if (await evaluate('!document.querySelector("#logout").hidden')) {
     await evaluate('document.querySelector("#logout").click()');
     await until('document.querySelector("#settings-dialog")?.open && !document.querySelector("#login-form").hidden');
   }
   const password=process.env['PILLBOX_TEST_PASSWORD_'+actor];
   assert(password,'Provide PILLBOX_TEST_PASSWORD_'+actor);
-  await evaluate('document.querySelector("#username").value='+JSON.stringify(actor)+';document.querySelector("#password").value='+JSON.stringify(password)+';document.querySelector("#login-form").requestSubmit()');
-  await until('document.querySelector("#settings-open")?.textContent.includes('+JSON.stringify(actor)+')');
+  await evaluate('document.querySelector("#username").value='+JSON.stringify(username)+';document.querySelector("#password").value='+JSON.stringify(password)+';document.querySelector("#login-form").requestSubmit()');
+  await until('document.querySelector("#settings-open")?.textContent.includes('+JSON.stringify(username)+')');
 }
 try {
   await call('Page.enable');await call('Runtime.enable');
   await call('Page.navigate',{url:base});
   await until('document.querySelector("#settings-dialog")?.open');
-  for (const [actor,count] of [['ADMIN01',6],['NURSE_A',3],['NURSE_B',3],['FAMILY01',1]]) {
-    await login(actor);
+  for (const [actor,username,count] of [['ADMIN01','quantri',6],['NURSE_A','dieuduong.khu_a',3],['NURSE_B','dieuduong.khu_b',3],['FAMILY01','thannhan.p001',1]]) {
+    await login(actor, username);
     await until('document.querySelector("#device").options.length==='+count);
     assert.equal(await evaluate('document.querySelector("#refill-panel").hidden'),actor==='FAMILY01');
   }
-  await login('ADMIN01');
+  await login('ADMIN01', 'quantri');
   await until('document.querySelector("#device").options.length===6');
   await call('Emulation.setDeviceMetricsOverride',{width:1440,height:1050,deviceScaleFactor:1,mobile:false});
   await screenshot('.pio/local-accounts-desktop.png');

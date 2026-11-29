@@ -75,7 +75,7 @@ try {
   if (await evaluate('document.querySelector("#settings-dialog").open')) {
     const password=process.env.PILLBOX_TEST_PASSWORD_ADMIN01;
     assert(password,'Provide PILLBOX_TEST_PASSWORD_ADMIN01');
-    await evaluate('document.querySelector("#username").value="ADMIN01";document.querySelector("#password").value='+JSON.stringify(password)+';document.querySelector("#login-form").requestSubmit()');
+    await evaluate('document.querySelector("#username").value="quantri";document.querySelector("#password").value='+JSON.stringify(password)+';document.querySelector("#login-form").requestSubmit()');
   }
   await until('Boolean(window.pillboxModel) && currentSlots.length===3');
   await evaluate('new Promise(resolve=>setTimeout(resolve,200))');
@@ -84,7 +84,7 @@ try {
   await call('Input.dispatchMouseEvent',{type:'mouseReleased',x:871,y:369,button:'left',clickCount:1});
   await until("document.querySelector('#product-play').open");
   await evaluate("document.querySelector('#play-close').click()");
-  assert(await evaluate("document.querySelector('#settings-open').textContent.includes('ADMIN01') && !document.querySelector('#settings-dialog').open"),'Expected signed-in admin');
+  assert(await evaluate("document.querySelector('#settings-open').textContent.includes('quantri') && !document.querySelector('#settings-dialog').open"),'Expected signed-in admin');
   assert(await evaluate("document.querySelectorAll('#view-overview .metrics,#view-overview .slot-grid,#view-overview .device-console').length===0"),'Overview contains dashboard panels');
   const initialCount = await evaluate('simCount[0]');
   await evaluate("document.querySelector('[data-play-drawer=\"1\"]').click()");

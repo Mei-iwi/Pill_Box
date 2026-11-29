@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -5,7 +6,7 @@ from unittest.mock import patch
 
 from gateway.accounts import create_accounts
 from gateway.db import connect, init_db
-from gateway.local_system import create_local_app
+from gateway.local_system import create_local_app, prepare_local_data
 from gateway.reset_data import reset_data
 
 
@@ -183,6 +184,26 @@ class LocalSystemTests(unittest.TestCase):
         page = self.client.get("/")
         self.assertIn(b'id="simulator-panel"', page.data)
         self.assertEqual(page.headers["Cache-Control"], "no-store")
+
+
+    def test_login_upgrade_preserves_tokens_passwords_and_device_scope(self):
+        auth_path = self.root / "auth.json"
+        legacy = {key: {k: v for k, v in record.items() if k != "username"}
+                  for key, record in self.identities.items()}
+        auth_path.write_text(json.dumps(legacy), encoding="utf-8")
+        with patch.dict("os.environ", {"PILLBOX_LOCAL_SEED_PASSWORD": "first-install-password"}):
+            users = prepare_local_data(self.path, auth_path)
+        with patch.dict("os.environ", {"PILLBOX_LOCAL_SEED_PASSWORD": "different-seed-password"}):
+            self.assertEqual(prepare_local_data(self.path, auth_path), users)
+        self.assertEqual(set(users), set(legacy))
+        client = create_local_app(self.path, users).test_client()
+        for token, record in users.items():
+            actor = legacy[token]["actor_id"]
+            self.assertEqual(client.post("/auth/login", json=dict(username=actor, password="first-install-password")).status_code, 401)
+            login = client.post("/auth/login", json=dict(username=record["username"], password="first-install-password"))
+            self.assertEqual(login.status_code, 200)
+            self.assertEqual(client.get("/api/session").json["identity"]["actor_id"], actor)
+            self.assertEqual({d["device_id"] for d in client.get("/api/devices").json}, set(record["devices"]))
 
 
 if __name__ == "__main__":

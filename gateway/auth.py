@@ -11,6 +11,7 @@ from datetime import timedelta
 from flask import g, jsonify, request, session
 from werkzeug.security import check_password_hash
 
+from .accounts import login_name
 from .db import connect
 
 
@@ -40,6 +41,9 @@ def configure_auth(app, test_config):
         raise ValueError("care deployment requires PILLBOX_AUTH_FILE")
 
     users = {item["actor_id"]: item for item in (identities or {}).values()}
+    logins = {login_name(item): actor for actor, item in users.items()}
+    if len(logins) != len(users):
+        raise ValueError("Configured usernames must be unique")
     app.secret_key = secrets.token_bytes(32)
     app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Strict",
                       SESSION_COOKIE_SECURE=os.getenv("PILLBOX_DEPLOYMENT") == "care",
@@ -51,12 +55,13 @@ def configure_auth(app, test_config):
         if not isinstance(body, dict):
             return jsonify(error="JSON object required"), 400
         name, password = body.get("username"), body.get("password")
-        if isinstance(name, str) and name in users and isinstance(password, str):
+        if isinstance(name, str) and name in logins and isinstance(password, str):
+            actor_id = logins[name]
             with connect(app.config["DB_PATH"]) as db:
-                row = db.execute("SELECT password_hash FROM web_passwords WHERE actor_id=?", (name,)).fetchone()
+                row = db.execute("SELECT password_hash FROM web_passwords WHERE actor_id=?", (actor_id,)).fetchone()
             if row and check_password_hash(row[0], password):
                 session.clear()
-                session["actor_id"] = name
+                session["actor_id"] = actor_id
                 session.permanent = True
                 return jsonify(ok=True)
         return jsonify(error="invalid credentials"), 401

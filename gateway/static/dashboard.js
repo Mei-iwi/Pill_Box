@@ -377,11 +377,11 @@ function renderSession(session) {
   $('#logout').hidden = !session.identity;
   $('#settings-open').hidden=Boolean(session.demo_admin);
   if(session.demo_admin && $('#settings-dialog').open)$('#settings-dialog').close();
-  $('#session').textContent = session.auth_enabled
-    ? session.identity.actor_id + ' · ' + roleLabels[session.identity.role] : 'Không yêu cầu khóa truy cập.';
+  const accountLabel = session.auth_enabled
+    ? (session.identity.username || session.identity.actor_id) + ' · ' + roleLabels[session.identity.role] : '';
+  $('#session').textContent = accountLabel || 'Không yêu cầu khóa truy cập.';
   caregiver = !session.auth_enabled || ['nurse', 'admin'].includes(session.identity.role);
-  $('#settings-open').textContent = session.auth_enabled
-    ? session.identity.actor_id + ' · ' + roleLabels[session.identity.role] : 'Tài khoản';
+  $('#settings-open').textContent = accountLabel || 'Tài khoản';
   $('#settings-open').title = $('#session').textContent;
   if ($('#simulator-panel')) $('#simulator-panel').hidden = !session.local_simulation || !caregiver;
   document.querySelectorAll('.caregiver-control').forEach(button => { button.hidden = !caregiver; });
