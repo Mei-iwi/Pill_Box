@@ -72,8 +72,8 @@ class LocalFleet:
             did,
             "environment",
             sensor_ok=box["storage"] != "SENSOR_ERROR",
-            temperature_c=32.5 if warning else 25.0 + int(did[-1]) * 0.2,
-            humidity_percent=75.0 if warning else 52.0 + int(did[-1]),
+            temperature_c=32.5 if warning else 24.0,
+            humidity_percent=75.0 if warning else 55.0,
             storage_status=box["storage"],
         )
 
