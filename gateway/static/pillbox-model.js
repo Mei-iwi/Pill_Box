@@ -41,9 +41,9 @@ function mount(host) {
     const handle=box(.62,.10,.14,forest,0,.57,1.36,group);handle.userData.slot=i+1;targets.push(handle);label('0'+(i+1),.23,.10,-.38,.76,1.301,group,false,'#315944');
     const lens = new THREE.Mesh(new THREE.SphereGeometry(.048, 20, 10),
       new THREE.MeshBasicMaterial({color:0x49473c}));
-    lens.scale.z = .65;
-    lens.position.set(0, .59, 1.47);
-    group.add(lens);
+    lens.scale.y = .55;
+    lens.position.set(x, 1.215, 1.18);
+    scene.add(lens);
     lens.userData.slot = i + 1;
     targets.push(lens);
     reminderLights.push(lens.material);

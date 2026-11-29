@@ -302,7 +302,7 @@ function renderCommands(commands) {
     esc(labels[command.command] || command.command) + (Number.isFinite(command.ack_latency_ms) ? '<small> · ACK ' + esc(command.ack_latency_ms) + ' ms</small>' : '') + '</span>' + badge(command.status, command.status === 'PENDING' ? 'Chờ phản hồi' : null) + '</div>').join('');
   const latest = commands.find(command => command.command_id === lastCommandId);
   if (latest?.command === 'OPEN_SLOT' && latest.status !== 'PENDING') {
-    message('#model-open-result', latest.status === 'APPLIED' ? 'Hộp thuốc đã xử lý. Xem kết quả trong Lịch sử.' :
+    message('#model-open-result', latest.status === 'APPLIED' ? '' :
       'Hộp thuốc chưa xác nhận. Kiểm tra kết nối và phiên bản firmware.', latest.status === 'APPLIED' ? 'success' : 'danger');
   }
   if (latest && latest.status !== 'PENDING') message('#command-result',
@@ -515,6 +515,7 @@ async function verifyRefill(event) {
   try {
     const body = refillBody();
     const response = await api('/api/refill/verify', body);
+    if (JSON.stringify(body) !== JSON.stringify(refillBody())) return;
     if (response.result === 'VERIFIED') {
       verification = response.verification_id;
       verificationContext = JSON.stringify(body);
@@ -720,8 +721,15 @@ function validBarcode(value) {
     ns + a + b + c + d + e + '0000' + f + check;
   return checksum(expanded);
 }
+let lookupVersion = 0;
 async function lookupBarcode() {
+  const version = ++lookupVersion;
+  const box = selected(), slotId = Number($('#slot').value);
+  resetVerification(true);
+  $('#medication').value = '';
   const barcode = $('#barcode').value.trim();
+  const current = () => version === lookupVersion && box === selected() &&
+    slotId === Number($('#slot').value) && barcode === $('#barcode').value.trim();
   $('#barcode-info').hidden = true;
   $('#barcode-info').replaceChildren();
   if (!validBarcode(barcode)) {
@@ -732,7 +740,8 @@ async function lookupBarcode() {
   $('#scanner-result').textContent = 'Đang tra cứu mã vạch trong danh mục nội bộ…';
   try {
     const item = await api('/api/medications/barcodes/' + encodeURIComponent(barcode));
-    const assignment = currentSlots.find(slot => slot.slot_id === Number($('#slot').value));
+    if (!current()) return;
+    const assignment = currentSlots.find(slot => slot.slot_id === slotId);
     const matched = assignment?.medication_code === item.medication_code;
     const rows = [
       ['Tên thuốc', item.medication_name], ['Mã thuốc', item.medication_code],
@@ -743,8 +752,10 @@ async function lookupBarcode() {
     $('#barcode-info').innerHTML = rows.map(([label, value]) => '<div><strong>' + esc(label) + '</strong><br>' + esc(value) + '</div>').join('');
     const use = document.createElement('button');
     use.type = 'button'; use.className = 'button secondary';
+    use.disabled = !matched;
     use.textContent = 'Dùng mã thuốc này';
     use.addEventListener('click', () => {
+      if (!current() || currentSlots.find(slot => slot.slot_id === slotId)?.medication_code !== item.medication_code) return;
       $('#medication').value = item.medication_code;
       $('#medication').dispatchEvent(new Event('input', { bubbles: true }));
       message('#refill-result', 'Đã điền mã thuốc. Kiểm tra thông tin rồi chọn Xác minh mã.');
@@ -754,6 +765,7 @@ async function lookupBarcode() {
     $('#scanner-result').textContent = matched ? 'Thuốc khớp với ngăn đã chọn.' : 'Thuốc không khớp với ngăn đã chọn.';
     window.pillboxModel?.setBarcodeResult(matched ? 'Mã phù hợp' : 'Sai ngăn');
   } catch (error) {
+    if (!current()) return;
     $('#scanner-result').textContent = error.status === 404 ? 'Không tìm thấy mã vạch trong danh mục nội bộ. Hãy nhập mã thuốc được gán cho ngăn để xác minh.' : error.message;
     window.pillboxModel?.setBarcodeResult(error.status === 404 ? 'Không nhận diện' : 'Lỗi tra cứu');
   }
