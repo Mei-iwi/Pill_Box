@@ -5,6 +5,7 @@
 **/__pycache__
 **/Secrets.h
 **/auth.local.json
+**/*.initial-password
 **/.env
 **/.env.*
 deploy/runtime

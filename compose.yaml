@@ -1,0 +1,32 @@
+name: pillbox-local
+services:
+  broker:
+    image: eclipse-mosquitto:2
+    ports: ["127.0.0.1:${PILLBOX_BROKER_PORT:-1883}:1883"]
+    volumes:
+      - ./deploy/mosquitto-local.conf:/mosquitto/config/mosquitto.conf:ro
+  gateway:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+    image: pillbox-gateway:local
+    ports:
+      - "127.0.0.1:${PILLBOX_WEB_PORT:-5000}:5000"
+    environment:
+      PILLBOX_MODE: mqtt
+      PILLBOX_MQTT_AUTOSTART: "1"
+      PILLBOX_REQUIRE_REGISTERED_DEVICES: "1"
+      MQTT_HOST: broker
+      MQTT_PORT: "1883"
+      PILLBOX_LOCAL_SEED_PASSWORD: ${PILLBOX_LOCAL_SEED_PASSWORD:-}
+      PILLBOX_LOAD_ENV: "0"
+      PILLBOX_BIND: 0.0.0.0
+      PILLBOX_DB: /app/gateway/data/board.db
+      PILLBOX_AUTH_FILE: /app/gateway/data/auth.local.json
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - local-data:/app/gateway/data
+    depends_on: [broker]
+    command: ["python", "-m", "gateway.board_gateway"]
+volumes:
+  local-data: {}
