@@ -1,6 +1,6 @@
 import * as THREE from './vendor/three.module.min.js';
 const host=document.getElementById('pillbox-3d');
-try { if(host) mount(host); } catch(error) {console.error(error);document.getElementById('model-fallback').hidden=false;}
+try { if(host) mount(host); } catch(error) {console.error(error);window.mountCssPillbox();}
 function mount(host) {
   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
   const renderer=new THREE.WebGLRenderer({alpha:true,antialias:true,powerPreference:'low-power'});
@@ -25,7 +25,7 @@ function mount(host) {
   box(3.4,.024,2.14,forest,0,1.24,-.04);label('PILLBOX',.85,.21,-1.12,1.266,-.74,scene,true);
   const lcd=document.createElement('canvas');lcd.width=640;lcd.height=300;const lcdTexture=new THREE.CanvasTexture(lcd);lcdTexture.colorSpace=THREE.SRGBColorSpace;
   box(1.78,.045,.89,rubber,-.64,1.28,.03);const screen=new THREE.Mesh(new THREE.PlaneGeometry(1.64,.77),new THREE.MeshBasicMaterial({map:lcdTexture}));screen.rotation.x=-Math.PI/2;screen.position.set(-.64,1.32,.03);scene.add(screen);
-  const targets=[],lamps=[];
+  const targets=[],reminderLights=[];
   for(const [i,action] of ['scan','refill','silence'].entries()){
     const z=-.62+i*.57,button=new THREE.Mesh(new THREE.CylinderGeometry(.15,.17,.07,32),material(i===1?0xc8dfc9:0x607f6a));button.position.set(.63,1.31,z);button.castShadow=true;button.userData.action=action;scene.add(button);targets.push(button);label(['SCAN','ADD','MUTE'][i],.49,.13,1.22,1.266,z,scene,true);
   }
@@ -38,19 +38,61 @@ function mount(host) {
     const x=(i-1)*1.26,group=new THREE.Group();group.position.x=x;scene.add(group);box(1.12,.08,2.2,lining,0,.29,.02,group);
     for(const side of [-1,1]){box(.065,.37,2.18,lining,side*.55,.48,.02,group);box(.022,.045,1.94,metal,x+side*.595,.39,-.04);}
     box(1.12,.37,.06,lining,0,.48,-1.05,group);const face=box(1.19,.62,.18,porcelain,0,.55,1.20,group);face.userData.slot=i+1;targets.push(face);
-    const handle=box(.62,.10,.14,forest,0,.57,1.36,group);handle.userData.slot=i+1;targets.push(handle);label('0'+(i+1),.23,.10,0,.76,1.301,group,false,'#315944');
-    const lamp=new THREE.Mesh(new THREE.SphereGeometry(.025,16,10),new THREE.MeshBasicMaterial({color:0x79a38a}));lamp.position.set(.44,.76,1.303);group.add(lamp);lamps.push(lamp);
-    const pills=[];for(let j=0;j<12;j++){const geometry=j%3===0?new THREE.CapsuleGeometry(.07,.13,5,12):j%3===1?new THREE.CylinderGeometry(.09,.09,.06,20):new THREE.SphereGeometry(.085,16,12);const pill=new THREE.Mesh(geometry,material([0xe6af88,0xf4e8bf,0xb8d7bf][j%3]));if(j%3===0)pill.rotation.z=Math.PI/2;if(j%3===2)pill.scale.set(1.5,.5,1);pill.position.set((j%3-1)*.25,.39,.25+Math.floor(j/3)*.13);pill.rotation.y=j*.67;pill.visible=false;pill.castShadow=true;group.add(pill);pills.push(pill);}
-    drawers.push({group,open:false,target:0,pills});
+    const handle=box(.62,.10,.14,forest,0,.57,1.36,group);handle.userData.slot=i+1;targets.push(handle);label('0'+(i+1),.23,.10,-.38,.76,1.301,group,false,'#315944');
+    const lens = new THREE.Mesh(new THREE.SphereGeometry(.048, 20, 10),
+      new THREE.MeshBasicMaterial({color:0x49473c}));
+    lens.scale.z = .65;
+    lens.position.set(0, .59, 1.47);
+    group.add(lens);
+    lens.userData.slot = i + 1;
+    targets.push(lens);
+    reminderLights.push(lens.material);
+    drawers.push({group,open:false,target:0,pills:[],medicationCode:null});
+  }
+  function updatePills(slots) {
+    drawers.forEach((drawer, index) => {
+      const code = slots.find(slot => slot.slot_id === index + 1)?.medication_code || null;
+      if (drawer.medicationCode === code) return;
+      drawer.medicationCode = code;
+      const previous = drawer.pills[0];
+      for (const pill of drawer.pills) drawer.group.remove(pill);
+      previous?.geometry.dispose();
+      previous?.material.dispose();
+      drawer.pills = [];
+      if (!code) return;
+
+      const softgel = code === 'MED002';
+      const geometry = softgel
+        ? new THREE.SphereGeometry(.085, 16, 12)
+        : new THREE.CylinderGeometry(.09, .09, .06, 20);
+      const colors = {MED001:0xe6af88, MED002:0xefc86b, MED003:0xf4f1df, MED004:0xe7b5bf};
+      const surface = material(colors[code] ?? 0xe8e8dd);
+      for (let j = 0; j < 12; j++) {
+        const pill = new THREE.Mesh(geometry, surface);
+        if (softgel) pill.scale.set(1.5, .65, 1);
+        pill.position.set((j % 3 - 1) * .25, .39, .25 + Math.floor(j / 3) * .18);
+        pill.rotation.y = j * .67;
+        pill.visible = j < counts[index];
+        pill.castShadow = true;
+        drawer.group.add(pill);
+        drawer.pills.push(pill);
+      }
+    });
   }
   let selected=1,data=null,scenario='idle',barcodeResult='',yaw=.48,pitch=.63,distance=7.4,raf=0,visible=true,drag=null,moved=false,scanStart=0;
   const ray=new THREE.Raycaster(),mouse=new THREE.Vector2(),target=new THREE.Vector3(0,.55,.25);
   function drawScreen(){
     const c=lcd.getContext('2d');c.fillStyle='#0b211a';c.fillRect(0,0,640,300);c.fillStyle='#15372b';for(let y=2;y<300;y+=5)c.fillRect(0,y,640,1);
-    c.fillStyle='#b9ecc9';c.font='600 68px monospace';c.fillText(new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date()),32,86);
+    c.fillStyle='#b9ecc9';c.font='600 68px monospace';c.fillText(data?.panel?.clock ?? new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date()),32,86);
     const slot=data?.slots?.find(s=>s.slot_id===selected);c.font='600 31px sans-serif';c.fillStyle='#e5ffeb';c.fillText(('0'+selected+' / '+(slot?.medication_name||'Chưa gán thuốc')).slice(0,30),32,144);
-    c.font='26px sans-serif';c.fillStyle='#96bfa4';c.fillText(barcodeResult||({idle:'Mô phỏng • '+counts[selected-1]+' viên',remind:'Đến giờ lấy thuốc',alert:'Cảnh báo • Kiểm tra ngăn',muted:'Đã tắt báo mô phỏng'}[scenario]),32,196);c.font='24px sans-serif';c.fillText(drawers[selected-1].open?'NGĂN KÉO ĐANG MỞ':'BẤM NGĂN ĐỂ MỞ',32,252);lcdTexture.needsUpdate=true;
-    lamps.forEach((l,i)=>l.material.color.set(i===selected-1&&scenario==='alert'?0xed634b:i===selected-1&&scenario==='remind'?0xefbd54:0x79a38a));
+    c.font='26px sans-serif';c.fillStyle='#96bfa4';c.fillText(data?.panel?.state || barcodeResult||({idle:'Mô phỏng • '+counts[selected-1]+' viên',remind:'Đến giờ lấy thuốc',alert:'Cảnh báo • Kiểm tra ngăn',muted:'Đã tắt báo mô phỏng'}[scenario]),32,196);c.font='24px sans-serif';c.fillText(drawers[selected-1].open?'NGĂN KÉO ĐANG MỞ':'BẤM NGĂN ĐỂ MỞ',32,252);lcdTexture.needsUpdate=true;
+    reminderLights.forEach((light, i) => {
+      const due = Boolean(data?.reminder_mask & (1 << i));
+      const lit = Boolean(data?.panel?.mask & (1 << i));
+      const preview = !data?.panel && i === selected - 1 && scenario === 'remind';
+      light.color.setHex(due || preview ? 0xffcf00 : lit ? [0x35f06b, 0xffdc24, 0x437bff][i] : 0x49473c);
+    });
+
   }
   function request(){if(!raf&&visible)raf=requestAnimationFrame(animate);}
   function animate(){raf=0;let moving=false;for(const drawer of drawers){const delta=drawer.target-drawer.group.position.z;if(Math.abs(delta)>.002){drawer.group.position.z+=delta*(reduced?1:.17);moving=true;}}
@@ -58,13 +100,24 @@ function mount(host) {
     const w=host.clientWidth,h=host.clientHeight;if(w&&h){renderer.setSize(w,h,false);camera.aspect=w/h;const d=distance*Math.max(1,1.42/camera.aspect)+(drawers.some(x=>x.open)?.7:0);camera.position.set(Math.sin(yaw)*Math.cos(pitch)*d,.55+Math.sin(pitch)*d,Math.cos(yaw)*Math.cos(pitch)*d);camera.lookAt(target);camera.updateProjectionMatrix();renderer.render(scene,camera);}if(moving)request();
   }
   function select(slot){selected=Math.max(1,Math.min(3,Number(slot)||1));drawScreen();request();host.dispatchEvent(new CustomEvent('pillbox:select',{detail:{slot:selected}}));}
-  function toggleLid(slot=selected){const drawer=drawers[slot-1];drawer.open=!drawer.open;drawer.target=drawer.open?1.5:0;drawScreen();request();return drawer.open;}
+  function toggleLid(slot=selected){const drawer=drawers[slot-1];drawer.open=!drawer.open;drawer.target=drawer.open?1.5:0;drawScreen();request();host.dispatchEvent(new CustomEvent('pillbox:lid',{detail:{slot,open:drawer.open}}));return drawer.open;}
   const events=new AbortController();
   host.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,yaw,pitch};moved=false;host.setPointerCapture(e.pointerId);},{signal:events.signal});
   host.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>6)moved=true;yaw=drag.yaw-dx*.006;pitch=Math.min(1.3,Math.max(.15,drag.pitch+dy*.005));request();},{signal:events.signal});
-  host.addEventListener('pointerup',e=>{if(drag&&!moved){const r=renderer.domElement.getBoundingClientRect();mouse.set((e.clientX-r.left)/r.width*2-1,1-(e.clientY-r.top)/r.height*2);ray.setFromCamera(mouse,camera);const hit=ray.intersectObjects(targets)[0]?.object;if(hit?.userData.slot){select(hit.userData.slot);toggleLid(selected);host.dispatchEvent(new CustomEvent('pillbox:lid',{detail:{slot:selected,open:drawers[selected-1].open}}));}if(hit?.userData.action){hit.position.y-=.025;request();setTimeout(()=>{hit.position.y+=.025;request();},120);host.dispatchEvent(new CustomEvent('pillbox:action',{detail:{action:hit.userData.action}}));}}drag=null;},{signal:events.signal});
+  host.addEventListener('pointerup',e=>{if(drag&&!moved){const r=renderer.domElement.getBoundingClientRect();mouse.set((e.clientX-r.left)/r.width*2-1,1-(e.clientY-r.top)/r.height*2);ray.setFromCamera(mouse,camera);const hit=ray.intersectObjects(targets)[0]?.object;if(hit?.userData.slot){select(hit.userData.slot);toggleLid(selected);}if(hit?.userData.action){hit.position.y-=.025;request();setTimeout(()=>{hit.position.y+=.025;request();},120);host.dispatchEvent(new CustomEvent('pillbox:action',{detail:{action:hit.userData.action}}));}}drag=null;},{signal:events.signal});
   host.addEventListener('pointercancel',()=>{drag=null;},{signal:events.signal});host.addEventListener('wheel',e=>{e.preventDefault();distance=Math.min(12,Math.max(5.7,distance+Math.sign(e.deltaY)*.35));request();},{passive:false,signal:events.signal});
   const resize=new ResizeObserver(request);resize.observe(host);const observer=new IntersectionObserver(entries=>{visible=entries[0].isIntersecting;if(visible)request();});observer.observe(host);const timer=setInterval(()=>{if(document.visibilityState==='visible'){drawScreen();request();}},1000);
-  window.pillboxModel={select,toggleLid,reset(){yaw=.48;pitch=.63;distance=7.4;request();},update(snapshot){data=snapshot;drawScreen();request();},isLidOpen(slot){return drawers[slot-1].open;},isScanning(){return Boolean(scanStart);},closeAll(){drawers.forEach(d=>{d.open=false;d.target=0;});drawScreen();request();},setBarcodeResult(value){barcodeResult=value;drawScreen();request();},scanPackage(){scanStart=performance.now();request();},setScenario(value){scenario=value;barcodeResult='';drawScreen();request();},addPills(slot,amount){counts[slot-1]=Math.min(12,counts[slot-1]+amount);drawers[slot-1].pills.forEach((p,i)=>p.visible=i<counts[slot-1]);drawScreen();request();return counts[slot-1];},resetSimulation(){counts.fill(0);drawers.forEach(d=>d.pills.forEach(p=>p.visible=false));scenario='idle';barcodeResult='';this.closeAll();},destroy(){clearInterval(timer);cancelAnimationFrame(raf);events.abort();resize.disconnect();observer.disconnect();scene.traverse(o=>{o.geometry?.dispose();const mats=Array.isArray(o.material)?o.material:[o.material];mats.filter(Boolean).forEach(m=>{m.map?.dispose();m.dispose();});});renderer.dispose();renderer.domElement.remove();}};
+  function setCounts(values) {
+    values.forEach((amount, i) => {
+      counts[i] = amount;
+      drawers[i].pills.forEach((pill, index) => { pill.visible = index < amount; });
+    });
+    drawScreen(); request();
+  }
+  window.pillboxModel={select,toggleLid,setCounts,reset(){yaw=.48;pitch=.63;distance=7.4;request();},update(snapshot){data=snapshot;updatePills(snapshot.slots);drawScreen();request();},isLidOpen(slot){return drawers[slot-1].open;},isScanning(){return Boolean(scanStart);},closeAll(){drawers.forEach(d=>{d.open=false;d.target=0;});drawScreen();request();},setBarcodeResult(value){barcodeResult=value;drawScreen();request();},scanPackage(){scanStart=performance.now();request();},setScenario(value){scenario=value;barcodeResult='';drawScreen();request();},addPills(slot,amount){counts[slot-1]=Math.min(12,counts[slot-1]+amount);drawers[slot-1].pills.forEach((p,i)=>p.visible=i<counts[slot-1]);drawScreen();request();return counts[slot-1];},resetSimulation(){counts.fill(0);drawers.forEach(d=>d.pills.forEach(p=>p.visible=false));scenario='idle';barcodeResult='';this.closeAll();},destroy(){clearInterval(timer);cancelAnimationFrame(raf);events.abort();resize.disconnect();observer.disconnect();scene.traverse(o=>{o.geometry?.dispose();const mats=Array.isArray(o.material)?o.material:[o.material];mats.filter(Boolean).forEach(m=>{m.map?.dispose();m.dispose();});});renderer.dispose();renderer.domElement.remove();}};
+  renderer.domElement.addEventListener('webglcontextlost', () => {
+    window.pillboxModel.destroy();
+    window.mountCssPillbox();
+  }, {once:true});
   window.dispatchEvent(new Event('pillbox:model-ready'));drawScreen();request();
 }

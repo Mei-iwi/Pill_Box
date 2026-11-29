@@ -45,3 +45,87 @@ body:has(.product-only:not([hidden])) .workspace{max-width:none;padding:0;margin
 .product-access{position:absolute;left:50%;bottom:84px;transform:translateX(-50%);display:flex;gap:4px;z-index:2;white-space:nowrap}.product-access button{min-height:44px;border:1px solid transparent;background:#ffffffb3;color:#355944;border-radius:6px;padding:8px 14px;font-size:12px}.product-access button:hover{background:#dce9dc;border-color:#afc9b0}
 #product-play{width:420px;max-height:calc(100svh - 40px);padding:24px;overflow:auto;margin:auto 28px auto auto;background:#fcfdf9}#product-play::backdrop{background:#193d271a;backdrop-filter:none}#product-play label{display:block;margin:14px 0 7px;font-size:13px}#product-play input{width:100%;min-height:44px}#product-play .button{width:auto;font-size:13px}#product-play h2{font-size:24px}.play-actions{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}.play-instruction,.play-assignment,.play-note,.play-inventory,#play-result{font-size:13px;line-height:1.6;margin:12px 0;color:#3d5b46}.play-assignment{font-weight:650}.play-note{border-top:1px solid var(--line);padding-top:14px}.play-package{display:flex;align-items:center;gap:16px;padding:16px;background:#eff4e9;border-radius:10px;margin-top:18px}.play-package p{font-size:12px;color:#4c654e}.package-icon{font-family:monospace;font-size:48px;color:#386448;line-height:1}.play-add{padding:12px 0;border-top:1px solid var(--line)}.play-add .button{margin-top:12px}
 @media(max-width:760px){.drawer-stage{min-height:570px;height:calc(100svh - var(--header-height) - var(--submenu-height));margin:0;border-radius:0}.drawer-stage .pillbox-3d{inset:30px 0 100px}.product-heading{top:18px;left:16px;right:16px;font-size:14px}.drawer-stage .stage-tools{left:16px;right:16px;bottom:16px}.product-help{display:none}.product-access{bottom:78px;flex-wrap:wrap;justify-content:center;width:calc(100% - 24px);gap:4px}.product-access button{padding:7px 10px;flex:1;min-width:26%;font-size:12px}.product-heading .simulation-label{font-size:11px}#product-play{margin:auto;max-height:calc(100svh - 24px);max-width:calc(100vw - 24px);padding:20px}.device-details .inspection-strip{margin-top:16px}}
+
+.css-pillbox {
+  --depth: clamp(65px, 12vw, 124px);
+  position: absolute;
+  top: 52%;
+  left: 50%;
+  width: min(68%, 380px);
+  transform: translate(-50%, -50%) perspective(700px) rotateX(-22deg) rotateY(-12deg);
+  transform-style: preserve-3d;
+}
+.css-pillbox-top {
+  position: absolute;
+  bottom: 100%;
+  width: 100%;
+  height: var(--depth);
+  transform-origin: center bottom;
+  transform: rotateX(90deg);
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  gap: 5%;
+  padding: 4%;
+  border-radius: 12px 12px 0 0;
+  background: linear-gradient(135deg, #fafbf7, #c8d7cb);
+  border: 1px solid #879c90;
+}
+.css-pillbox-top output {
+  white-space: pre-line;
+  background: #15372b;
+  color: #dcf4df;
+  padding: 5%;
+  border-radius: 6px;
+  font: 600 clamp(10px, 2vw, 16px)/1.4 monospace;
+}
+.css-pillbox-top button {display: block; font-size: clamp(9px, 1.5vw, 13px); padding: 1px 6px;}
+.css-pillbox-front {
+  display: flex;
+  padding: 5%;
+  gap: 3%;
+  background: #476357;
+  border-radius: 4px 4px 12px 12px;
+  box-shadow: 0 24px 22px -15px #45604f88;
+  transform-style: preserve-3d;
+}
+.css-pillbox-front button {
+  flex: 1;
+  padding: 5% 0;
+  background: #edf0e8;
+  border: 1px solid #95a69a;
+  border-radius: 6px;
+  transition: transform .2s ease;
+}
+.css-pillbox-front button::after {
+  content: "";
+  display: block;
+  width: 50%;
+  height: 6px;
+  margin: 6px auto 0;
+  background: #254d40;
+  border-radius: 4px;
+}
+.css-pillbox-front button[aria-expanded="true"] {
+  transform: translateZ(45px);
+  box-shadow: 4px -8px 0 #c4d1c5;
+}
+
+.css-pillbox-front button.board-led-on::after { background: #35f06b; }
+.css-pillbox-front button.board-led-on:nth-child(2)::after { background: #ffdc24; }
+.css-pillbox-front button.board-led-on:nth-child(3)::after { background: #437bff; }
+
+.product-access button.reminder-on, .css-pillbox-front button.reminder-on {
+  background: #fff1ae;
+  outline: 2px solid #b78600;
+}
+button.reminder-on::before {
+  content: "";
+  display: inline-block;
+  width: .7em;
+  height: .7em;
+  margin-right: .4em;
+  border-radius: 50%;
+  background: #ffcf00;
+  box-shadow: 0 0 5px #b78600;
+}

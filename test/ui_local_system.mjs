@@ -5,14 +5,15 @@ const source = await readFile('test/ui_dashboard.mjs', 'utf8');
 // Reuse CDP transport only; do not run the existing dashboard smoke scenario.
 const helpers = source.slice(0, source.indexOf('async function checkStickyBars()'));
 const scenario = `
-const identities = JSON.parse(await (await import('node:fs/promises')).readFile('gateway/auth.local.json','utf8'));
 async function login(actor) {
-  const key=Object.keys(identities).find(key=>identities[key].actor_id===actor);
-  await evaluate('document.querySelector("#settings-open").click()');
-  await evaluate('document.querySelector("#access-token").value='+JSON.stringify(key)+';document.querySelector("#login").click()');
-  await until('document.querySelector("#login-result").textContent.includes("Đăng nhập thành công")');
-  await until('document.querySelector("#settings-open").textContent.includes('+JSON.stringify(actor)+')');
-  await evaluate('document.querySelector("#settings-close").click()');
+  if (await evaluate('!document.querySelector("#logout").hidden')) {
+    await evaluate('document.querySelector("#logout").click()');
+    await until('document.querySelector("#settings-dialog")?.open && !document.querySelector("#login-form").hidden');
+  }
+  const password=process.env['PILLBOX_TEST_PASSWORD_'+actor];
+  assert(password,'Provide PILLBOX_TEST_PASSWORD_'+actor);
+  await evaluate('document.querySelector("#username").value='+JSON.stringify(actor)+';document.querySelector("#password").value='+JSON.stringify(password)+';document.querySelector("#login-form").requestSubmit()');
+  await until('document.querySelector("#settings-open")?.textContent.includes('+JSON.stringify(actor)+')');
 }
 try {
   await call('Page.enable');await call('Runtime.enable');

@@ -22,7 +22,7 @@ const labels = {
   APPLIED: 'Đã áp dụng', REJECTED: 'Đã từ chối', INVALID_ACK: 'Phản hồi không hợp lệ',
   PUBLISH_FAILED: 'Gửi không thành công',
   TIMEOUT: 'Hết thời gian chờ ACK',
-  REQUEST_STATUS: 'Đọc trạng thái', CLEAR_ALERT: 'Tắt âm & đèn nhắc',
+  OPEN_SLOT: 'Mở ngăn từ mô hình', REQUEST_STATUS: 'Đọc trạng thái', CLEAR_ALERT: 'Tắt âm & đèn nhắc',
   UPDATE_SCHEDULE: 'Cập nhật lịch'
 };
 Object.assign(labels, {REFILL_OPEN:'Mở ngăn nạp thuốc', BEGIN_REFILL:'Bắt đầu phiên nạp', END_REFILL:'Kết thúc phiên nạp',
@@ -30,7 +30,7 @@ Object.assign(labels, {REFILL_OPEN:'Mở ngăn nạp thuốc', BEGIN_REFILL:'B�
   OPEN:'Cần xử lý', ACKNOWLEDGED:'Đã tiếp nhận', RESOLVED:'Đã xử lý'});
 const roleLabels = { family: 'Gia đình', nurse: 'Người chăm sóc', admin: 'Quản trị' };
 const views = ['overview', 'schedules', 'history', 'refill', 'devices'];
-let token = '', verification = null, verificationContext = '', expiresAt = 0;
+let verification = null, verificationContext = '', expiresAt = 0;
 let loading = false, refreshQueued = false, caregiver = true, authPrompted = false;
 let currentView = 'overview', knownDevices = [], currentSlots = [], lastCommandId = null;
 let bootstrapReady = false, accessBlocked = false;
@@ -97,13 +97,14 @@ async function api(url, body) {
   try {
     const response = await fetch(url, {
       method: body ? 'POST' : 'GET', cache: 'no-store', signal: controller.signal,
-      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+      headers: { 'Content-Type': 'application/json' },
       ...(body ? { body: JSON.stringify(body) } : {})
     });
     const data = await response.json();
     if (!response.ok) {
       const error = new Error(labels[data.result] || ({
-        'authentication required': 'Vui lòng nhập khóa truy cập.',
+        'device offline': 'Hộp đang ngoại tuyến. Chưa ghi nhận mở ngăn.',
+        'authentication required': 'Vui lòng đăng nhập.',
         'device not assigned to identity': 'Bạn chưa được phân quyền cho hộp này.',
         'caregiver role required': 'Chức năng dành cho người chăm sóc.',
         'MQTT broker unavailable': 'Chưa kết nối được thiết bị. Vui lòng thử lại.',
@@ -159,6 +160,12 @@ function updateSelectedSlot() {
   $('#box-live-state').textContent=online ? (labels[latestSnapshot?.device?.state]||'Chờ dữ liệu') : 'Ngoại tuyến';
   $('#box-record-open').hidden=!caregiver || !latestSnapshot?.session?.local_simulation;
   $('#box-lamps').innerHTML=[1,2,3].map(slot=>{
+    const boardPanel = latestSnapshot?.panel;
+    if (boardPanel) {
+      const lit = Boolean(boardPanel.mask & (1 << (slot - 1)));
+      const style = lit ? (latestSnapshot.device.state === 'ALERT' ? 'alarm' : 'remind') : 'off';
+      return '<span><i class="console-led '+style+'"></i>Ngăn '+slot+' · '+(lit?'Sáng':'Tắt')+'</span>';
+    }
     const alert=(latestSnapshot?.alerts?.items||[]).some(a=>a.device_id===selected() && a.slot_id===slot && a.status!=='RESOLVED');
     const remind=(latestSnapshot?.occurrences?.items||[]).some(o=>o.slot_id===slot && o.current_outcome==='PENDING');
     return '<span><i class="console-led '+(!online?'off':alert?'alarm':remind?'remind':'ready')+'"></i>Ngăn '+slot+' · '+(!online?'Tắt':alert?'Cảnh báo':remind?'Nhắc thuốc':'Chờ')+'</span>';
@@ -294,6 +301,10 @@ function renderCommands(commands) {
   $('#commands').innerHTML = commands.map(command => '<div class="command-row"><span>' +
     esc(labels[command.command] || command.command) + (Number.isFinite(command.ack_latency_ms) ? '<small> · ACK ' + esc(command.ack_latency_ms) + ' ms</small>' : '') + '</span>' + badge(command.status, command.status === 'PENDING' ? 'Chờ phản hồi' : null) + '</div>').join('');
   const latest = commands.find(command => command.command_id === lastCommandId);
+  if (latest?.command === 'OPEN_SLOT' && latest.status !== 'PENDING') {
+    message('#model-open-result', latest.status === 'APPLIED' ? 'Hộp thuốc đã xử lý. Xem kết quả trong Lịch sử.' :
+      'Hộp thuốc chưa xác nhận. Kiểm tra kết nối và phiên bản firmware.', latest.status === 'APPLIED' ? 'success' : 'danger');
+  }
   if (latest && latest.status !== 'PENDING') message('#command-result',
     latest.status === 'APPLIED' ? 'Thiết bị đã phản hồi.' : labels[latest.status] || latest.status,
     latest.status === 'APPLIED' ? 'success' : 'danger');
@@ -347,6 +358,8 @@ async function loadHistory(force = false) {
   finally { historyLoading = false; }
 }
 function renderSession(session) {
+  $('#login-form').hidden = Boolean(session.identity);
+  $('#logout').hidden = !session.identity;
   $('#settings-open').hidden=Boolean(session.demo_admin);
   if(session.demo_admin && $('#settings-dialog').open)$('#settings-dialog').close();
   $('#session').textContent = session.auth_enabled
@@ -358,6 +371,15 @@ function renderSession(session) {
   if ($('#simulator-panel')) $('#simulator-panel').hidden = !session.local_simulation || !caregiver;
   document.querySelectorAll('.caregiver-control').forEach(button => { button.hidden = !caregiver; });
   $('#refill-panel').hidden = !caregiver;
+  for (const selector of ['.play-package', 'label[for="play-code"]', '#play-code', '.play-add']) {
+    const element = document.querySelector(selector);
+    if (element) element.hidden = !session.local_simulation;
+  }
+  for (const id of ['#play-scan', '#play-remind']) {
+    const actions = $(id)?.closest?.('.play-actions');
+    if (actions) actions.hidden = !session.local_simulation;
+  }
+  $('#play-camera').hidden = !caregiver;
   $('#actor-field').hidden = session.auth_enabled;
   if (session.auth_enabled) $('#actor').value = session.identity.actor_id;
   if (!caregiver && currentView === 'refill') showView('overview');
@@ -397,8 +419,41 @@ async function load() {
       $('#device').replaceChildren(...devices.map(item => new Option(item.device_id, item.device_id)));
       $('#device').value = device;
     }
+    // A running local Gateway may still serve the previous live response format.
+    if (snapshot.reminder_mask == null) {
+      const board = snapshot.device;
+      snapshot.reminder_mask = board.status === 'online' && board.state === 'REMINDING'
+        ? board.led_mask || occurrences.items.reduce((mask, row) =>
+          row.current_outcome === 'PENDING' ? mask | (1 << (row.slot_id - 1)) : mask, 0) : 0;
+    }
+    document.querySelectorAll('[data-play-drawer]').forEach(button => {
+      const slot = Number(button.dataset.playDrawer);
+      const due = Boolean(snapshot.reminder_mask & (1 << (slot - 1)));
+      button.classList.toggle('reminder-on', due);
+      button.setAttribute('aria-label', 'Ngăn ' + slot + (due ? ' · Đến giờ lấy thuốc' : ''));
+    });
     currentSlots = slots;
+    if (!session.local_simulation) {
+      const board = snapshot.device;
+      const online = board.status === 'online';
+      const mask = online ? board.led_mask : 0;
+      const minute = board.device_local_minute;
+      const clock = online && Number.isInteger(minute)
+        ? [Math.floor(minute / 60), minute % 60].map(n => String(n).padStart(2, '0')).join(':') : '--:--';
+      const active = [1, 2, 3].filter(slot => (mask | snapshot.reminder_mask) & (1 << (slot - 1)));
+      const state = online ? labels[board.state] || 'Chờ trạng thái' : 'Ngoại tuyến';
+      snapshot.panel = {clock, mask, state: state + (active.length ? ' · Ngăn ' + active.join(', ') : '')};
+      const last = snapshot.recent?.[0];
+      const activity = last?.slot_id && last.boot_id === board.boot_id
+        ? ' · ' + (labels[last.event] || last.event) + ' (ngăn ' + last.slot_id + ')' : '';
+      $('.simulation-label').textContent = device + ' · ' + snapshot.panel.state + activity;
+    }
     latestSnapshot = snapshot;
+    if (stockDevice !== device) {
+      stockDevice = device;
+      simCount = [1, 2, 3].map(id => slots.find(slot => slot.slot_id === id)?.sample_quantity || 0);
+      window.pillboxModel?.setCounts(simCount);
+    }
     const deviceScan=snapshot.barcode_scan;
     $('#device-scan-status').textContent=deviceScan ? 'Mã từ mạch '+device+' · '+deviceScan.barcode+' · '+dateTime(deviceScan.received_at) : 'Chưa có mã quét từ mạch.';
     $('#use-device-scan').hidden=!deviceScan||!caregiver;
@@ -429,6 +484,10 @@ async function load() {
     renderCache.clear();
     if (error.status === 403) bootstrapReady = false;
     if (error.status === 401) {
+      if (!$('#logout').hidden) {
+        location.reload();
+        return;
+      }
       $('#settings-open').textContent = 'Chưa đăng nhập';
       $('#session').textContent = 'Chưa đăng nhập';
       accessBlocked = true; bootstrapReady = false;
@@ -501,7 +560,7 @@ async function confirmRefill() {
   load();
 }
 
-let simVerified='',simVersion=0,simCount=[0,0,0];
+let simVerified='',simVersion=0,simCount=[0,0,0],stockDevice=null;
 function simContext(){return JSON.stringify([selected(),selectedSlot,currentSlots.find(x=>x.slot_id===selectedSlot)?.medication_code,$('#play-code').value.trim()]);}
 function refreshProductPlay(){
   const slot=currentSlots.find(x=>x.slot_id===selectedSlot);
@@ -513,11 +572,15 @@ function refreshProductPlay(){
   $('#play-inventory').textContent='Trong mô phỏng: '+simCount[selectedSlot-1]+' / 12 viên ở ngăn '+selectedSlot+'.';
 }
 function openProductPlay(action='help'){
+  if (latestSnapshot?.panel && ['scan', 'refill', 'silence'].includes(action)) {
+    if (caregiver) boxAction(action);
+    else message('#error', 'Tài khoản gia đình chỉ được theo dõi hộp thuốc.');
+    return;
+  }
   if(action==='silence'){window.pillboxModel?.setScenario('muted');return;}
   simVersion++;simVerified='';
   $('#play-code').value=currentSlots.find(x=>x.slot_id===selectedSlot)?.medication_code||'';
   $('#play-result').textContent='';
-  $('#play-instruction').textContent=action==='scan'?'1. Xem mã trên bao bì. 2. Đưa bao bì vào cửa BARCODE. 3. Kiểm tra thuốc khớp với ngăn đã chọn.':'Kéo ngăn ra, quét mã bao bì cho đúng thuốc, rồi thêm viên vào ngăn. Màn hình trên hộp sẽ cập nhật số viên mô phỏng.';
   refreshProductPlay();if(!$('#product-play').open)$('#product-play').showModal();
 }
 $('#product-help').addEventListener('click',()=>openProductPlay());
@@ -550,65 +613,94 @@ $('#play-camera').addEventListener('click',()=>{$('#product-play').close();boxAc
 for(const [id,scenario] of [['play-remind','remind'],['play-alert','alert'],['play-mute','muted']])$('#'+id).addEventListener('click',()=>{window.pillboxModel?.setScenario(scenario);$('#product-play').close();});
 document.querySelectorAll('[data-play-drawer]').forEach(button=>button.addEventListener('click',()=>{selectSlot(button.dataset.playDrawer);window.pillboxModel?.toggleLid(selectedSlot);updateSelectedSlot();}));
 document.querySelectorAll('[data-play-action]').forEach(button=>button.addEventListener('click',()=>openProductPlay(button.dataset.playAction)));
-let scannerStream = null, scannerFrame = 0, scannerBusy = false, scannerDetector = null, lastScanAt = 0;
+let scannerStream = null, scannerFrame = 0, scannerVersion = 0;
 function stopScanner() {
+  scannerVersion++;
   if (scannerFrame) cancelAnimationFrame(scannerFrame);
   scannerFrame = 0;
-  scannerBusy = false;
-  if (scannerStream) scannerStream.getTracks().forEach(track => track.stop());
+  scannerStream?.getTracks().forEach(track => track.stop());
   scannerStream = null;
   $('#scanner-video').srcObject = null;
   $('#scanner-view').hidden = true;
   $('#scanner-stop').hidden = true;
+  $('#scanner-start').disabled = false;
   $('#scanner-start').hidden = false;
 }
+async function createBarcodeReader() {
+  const formats = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'];
+  if (window.BarcodeDetector) {
+    try {
+      const supported = await BarcodeDetector.getSupportedFormats();
+      if (formats.every(format => supported.includes(format))) {
+        const detector = new BarcodeDetector({formats});
+        return async video => (await detector.detect(video))[0]?.rawValue;
+      }
+    } catch { /* Use the bundled decoder when native detection is unavailable. */ }
+  }
+  await import('/static/vendor/zxing-0.21.3.min.js');
+  const {BrowserMultiFormatReader, BarcodeFormat, DecodeHintType, NotFoundException} = window.ZXing;
+  const hints = new Map([[DecodeHintType.POSSIBLE_FORMATS, formats.map(format => BarcodeFormat[format.toUpperCase()])]]);
+  const reader = new BrowserMultiFormatReader(hints);
+  return video => {
+    try { return reader.decode(video).getText(); }
+    catch (error) { if (!(error instanceof NotFoundException)) throw error; }
+  };
+}
 async function startScanner() {
-  if (!caregiver) return;
-  if (!('BarcodeDetector' in window)) {
-    $('#scanner-result').textContent = 'Trình duyệt này chưa hỗ trợ quét mã vạch. Hãy nhập mã từ bao bì.';
-    return;
-  }
+  if (!caregiver || $('#scanner-start').disabled) return;
+  const result = $('#scanner-result');
   if (!navigator.mediaDevices?.getUserMedia) {
-    $('#scanner-result').textContent = 'Camera không khả dụng. Hãy dùng HTTPS hoặc nhập mã thủ công.';
+    result.textContent = 'Để dùng camera, mở trang bằng localhost hoặc HTTPS. Bạn cũng có thể nhập mã.';
     return;
   }
+  const version = ++scannerVersion;
+  $('#scanner-start').disabled = true;
+  $('#scanner-stop').hidden = false;
+  result.textContent = 'Đang mở camera…';
   try {
-    const supported = await BarcodeDetector.getSupportedFormats();
-    const formats = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'].filter(format => supported.includes(format));
-    if (!formats.length) throw new Error('Trình duyệt không hỗ trợ định dạng mã vạch cần dùng.');
-    scannerDetector = new BarcodeDetector({ formats });
-    scannerStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false });
+    const read = await createBarcodeReader();
+    if (version !== scannerVersion) return;
+    const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280}},audio:false});
+    if (version !== scannerVersion) { stream.getTracks().forEach(track => track.stop()); return; }
+    scannerStream = stream;
     const video = $('#scanner-video');
-    video.srcObject = scannerStream;
-    await video.play();
-    if (currentView !== 'refill' || document.visibilityState !== 'visible') { stopScanner(); return; }
+    video.srcObject = stream;
     $('#scanner-view').hidden = false;
-    $('#scanner-stop').hidden = false;
+    await video.play();
+    if (version !== scannerVersion) return;
     $('#scanner-start').hidden = true;
-    $('#scanner-result').textContent = 'Đưa mã vạch vào khung quét và giữ bao bì ổn định.';
-    async function scan() {
-      if (!scannerStream || currentView !== 'refill' || document.visibilityState !== 'visible') return;
-      if (!scannerBusy && video.readyState >= 2 && performance.now() - lastScanAt >= 250) {
-        scannerBusy = true;
-        lastScanAt = performance.now();
+    result.textContent = 'Đưa mã vạch vào khung quét.';
+    let lastFrame = 0;
+    async function scan(now) {
+      if (version !== scannerVersion) return;
+      if (video.readyState >= 2 && now - lastFrame >= 250) {
+        lastFrame = now;
         try {
-          const detections = await scannerDetector.detect(video);
-          const value = detections[0]?.rawValue?.trim();
-          if (value) {
-            $('#barcode').value = value;
+          const code = await read(video);
+          if (version !== scannerVersion) return;
+          if (code) {
+            $('#barcode').value = code.trim();
             stopScanner();
-            lookupBarcode();
+            await lookupBarcode();
             return;
           }
-        } catch (error) { $('#scanner-result').textContent = 'Không đọc được khung hình. Hãy thử lại hoặc nhập mã thủ công.'; }
-        finally { scannerBusy = false; }
+        } catch {
+          if (version !== scannerVersion) return;
+          result.textContent = 'Chưa đọc được mã. Hãy giữ bao bì ổn định hoặc nhập mã.';
+        }
       }
       scannerFrame = requestAnimationFrame(scan);
     }
     scannerFrame = requestAnimationFrame(scan);
   } catch (error) {
+    if (version !== scannerVersion) return;
     stopScanner();
-    $('#scanner-result').textContent = error.name === 'NotAllowedError' ? 'Camera bị từ chối quyền truy cập. Hãy cho phép camera hoặc nhập mã thủ công.' : error.message;
+    result.textContent = ({
+      NotAllowedError:'Hãy cho phép trang sử dụng camera hoặc nhập mã.',
+      NotFoundError:'Không tìm thấy camera. Hãy kết nối camera hoặc nhập mã.',
+      NotReadableError:'Không mở được camera. Hãy đóng ứng dụng đang dùng camera và thử lại.'
+    })[error.name] || 'Không khởi động được máy quét. Hãy tải lại trang hoặc nhập mã.';
+    $('#barcode').focus();
   }
 }
 function validBarcode(value) {
@@ -659,7 +751,7 @@ async function lookupBarcode() {
     });
     $('#barcode-info').append(use);
     $('#barcode-info').hidden = false;
-    $('#scanner-result').textContent = matched ? 'Đã tìm thấy thuốc phù hợp với ngăn đã chọn. Hãy kiểm tra bao bì và xác minh.' : 'Đã tìm thấy thuốc, nhưng mã không khớp với ngăn đã chọn.';
+    $('#scanner-result').textContent = matched ? 'Thuốc khớp với ngăn đã chọn.' : 'Thuốc không khớp với ngăn đã chọn.';
     window.pillboxModel?.setBarcodeResult(matched ? 'Mã phù hợp' : 'Sai ngăn');
   } catch (error) {
     $('#scanner-result').textContent = error.status === 404 ? 'Không tìm thấy mã vạch trong danh mục nội bộ. Hãy nhập mã thuốc được gán cho ngăn để xác minh.' : error.message;
@@ -686,7 +778,21 @@ document.addEventListener('click', event => {
   load();
 });
 $('#pillbox-3d').addEventListener('pillbox:select', event => selectSlot(event.detail.slot, true));
-$('#pillbox-3d').addEventListener('pillbox:lid',updateSelectedSlot);
+$('#pillbox-3d').addEventListener('pillbox:lid', async ({detail}) => {
+  updateSelectedSlot();
+  if (!detail.open || !latestSnapshot || !caregiver) return;
+  const device = selected();
+  try {
+    const response = await api('/api/devices/' + encodeURIComponent(device) + '/commands',
+      {command:'OPEN_SLOT', slot_id:detail.slot});
+    if (selected() !== device) return;
+    lastCommandId = response.command_id;
+    message('#model-open-result', 'Đã gửi yêu cầu mở ngăn ' + detail.slot + '. Đang chờ hộp thuốc.');
+    load();
+  } catch (error) {
+    if (selected() === device) message('#model-open-result', error.message, 'danger');
+  }
+});
 function boxAction(action) {
   if(!caregiver) { $('#box-feedback').textContent='Tài khoản gia đình chỉ được theo dõi hộp thuốc.';return; }
   if(action==='scan'||action==='refill') {
@@ -708,7 +814,7 @@ $('#box-record-open').addEventListener('click',async()=>{
 });
 function updateBoxClock(){ $('#box-clock').textContent=new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date()); }
 updateBoxClock();setInterval(updateBoxClock,1000);
-window.addEventListener('pillbox:model-ready', () => { if (latestSnapshot) window.pillboxModel.update(latestSnapshot); window.pillboxModel.select(selectedSlot); });
+window.addEventListener('pillbox:model-ready', () => { window.pillboxModel.setCounts(simCount); if (latestSnapshot) window.pillboxModel.update(latestSnapshot); window.pillboxModel.select(selectedSlot); });
 $('#model-reset').addEventListener('click', () => window.pillboxModel?.reset());
 $('#virtual-lid').addEventListener('click', () => {
   if (!window.pillboxModel) { message('#error', 'Mô hình 3D chưa sẵn sàng.'); return; }
@@ -718,14 +824,16 @@ $('#virtual-lid').addEventListener('click', () => {
 document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => showView(button.dataset.view)));
 window.addEventListener('hashchange', () => showView(location.hash.slice(1), false));
 $('#device').addEventListener('change', () => {
+  stopScanner();
   resetVerification();
   message('#refill-result', '');
   message('#command-result', '');
   lastCommandId = null;
+  message('#model-open-result', '');
   for (const name of Object.keys(listPages)) listPages[name] = 1;
   currentSlots = []; renderCache.clear();
   latestSnapshot = null; selectedSlot = 1;
-  simVerified='';simCount=[0,0,0];simVersion++;
+  simVerified='';simCount=[0,0,0];stockDevice=null;simVersion++;
   $('#product-play').close();window.pillboxModel?.resetSimulation();
   window.pillboxModel?.closeAll();
   window.pillboxModel?.setBarcodeResult('');
@@ -738,36 +846,28 @@ $('#slot').addEventListener('change', () => { resetVerification(true); renderRef
 $('#history-hours').addEventListener('change', () => loadHistory(true));
 $('#settings-open').addEventListener('click', () => $('#settings-dialog').showModal());
 $('#settings-close').addEventListener('click', () => $('#settings-dialog').close());
-$('#login').addEventListener('click', async () => {
+$('#login-form').addEventListener('submit', async event => {
+  event.preventDefault();
   if (loginInProgress) return;
   loginInProgress = true;
   authVersion++;
   $('#login').disabled = true;
   try {
-    message('#login-result', 'Đang kiểm tra khóa truy cập…');
-    token = $('#access-token').value.trim();
-    $('#access-token').value = '';
-    authPrompted = false; bootstrapReady = false; accessBlocked = false; renderCache.clear();
-    resetVerification();
-    const session = await api('/api/session');
-    renderSession(session);
-    message('#login-result', session.auth_enabled
-      ? 'Đăng nhập thành công: ' + session.identity.actor_id + ' · ' + roleLabels[session.identity.role]
-      : 'Máy chủ chưa bật xác thực. Không cần nhập khóa.', 'success');
-    message('#error', '');
+    await api('/auth/login', {username: $('#username').value.trim(), password: $('#password').value});
+    location.reload();
   } catch (error) {
-    accessBlocked = true;
-    $('#session').textContent = 'Chưa đăng nhập';
-    $('#settings-open').textContent = 'Chưa đăng nhập';
-    message('#login-result', error.status === 401 ? 'Khóa truy cập không hợp lệ hoặc chưa được nhập.' : error.message, 'danger');
+    message('#login-result', error.status === 401 ? 'Sai tài khoản hoặc mật khẩu.' : error.message, 'danger');
   } finally {
+    $('#password').value = '';
     loginInProgress = false;
     $('#login').disabled = false;
-    if (!accessBlocked) load();
   }
 });
-$('#access-token').addEventListener('keydown', event => {
-  if (event.key === 'Enter') { event.preventDefault(); $('#login').click(); }
+$('#logout').addEventListener('click', async () => {
+  try {
+    await api('/auth/logout', {});
+    location.reload();
+  } catch (error) { message('#login-result', error.message, 'danger'); }
 });
 document.querySelectorAll('[data-simulator]').forEach(button => button.addEventListener('click', async () => {
   button.disabled = true;
