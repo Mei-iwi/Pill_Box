@@ -2,25 +2,45 @@
 #include "config/Pins.h"
 #include <Arduino.h>
 
-void ButtonDriver::begin() {
-    for (int pin : Pins::SLOT_BUTTONS) pinMode(pin, INPUT_PULLUP);
+namespace {
+struct Input {
+    int pin;
+    volatile uint32_t releasedAt;
+    volatile uint8_t pending;
+};
+Input inputs[3]{};
+portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
+constexpr uint32_t debounceUs = 20000;
+
+void IRAM_ATTR onEdge(void* arg) {
+    auto& input = *static_cast<Input*>(arg);
+    const uint32_t now = micros();
+    portENTER_CRITICAL_ISR(&lock);
+    if (digitalRead(input.pin) == HIGH) {
+        input.releasedAt = now;
+    } else if (now - input.releasedAt >= debounceUs && input.pending < 255) {
+        ++input.pending;
+    }
+    portEXIT_CRITICAL_ISR(&lock);
+}
 }
 
-void ButtonDriver::update() {
-    const unsigned long now = millis();
+void ButtonDriver::begin() {
     for (uint8_t i = 0; i < 3; ++i) {
-        const bool rawPressed = digitalRead(Pins::SLOT_BUTTONS[i]) == LOW;
-        if (rawPressed != lastRaw_[i]) { lastRaw_[i] = rawPressed; changedAt_[i] = now; }
-        if (now - changedAt_[i] >= 35 && stable_[i] != rawPressed) {
-            stable_[i] = rawPressed;
-            if (stable_[i]) pressed_[i] = true;
-        }
+        auto& input = inputs[i];
+        input.pin = Pins::SLOT_BUTTONS[i];
+        pinMode(input.pin, INPUT_PULLUP);
+        input.releasedAt = micros() - debounceUs;
+        attachInterruptArg(input.pin, onEdge, &input, CHANGE);
     }
 }
 
 bool ButtonDriver::wasPressed(uint8_t slot) {
     if (slot < 1 || slot > 3) return false;
-    const bool result = pressed_[slot - 1];
-    pressed_[slot - 1] = false;
-    return result;
+    portENTER_CRITICAL(&lock);
+    auto& count = inputs[slot - 1].pending;
+    const bool pressed = count > 0;
+    if (pressed) --count;
+    portEXIT_CRITICAL(&lock);
+    return pressed;
 }

@@ -38,6 +38,7 @@ private:
     const char* lastPublishedState_ = "";
     bool statusDirty_ = true;
     bool wasConnected_ = false;
+    uint8_t lastLedMask_ = 0;
     bool alertSilenced_ = false;
     StorageMonitor storageMonitor_;
     RefillWindow refillWindow_;
@@ -49,5 +50,9 @@ private:
     unsigned long incidentStarted_ = 0;
     static void handleCommand(void* context, const char* payload);
     void handleCommandPayload(const char* payload);
-    void handleEvent(const SchedulerEvent& event);
+    char openIds_[8][33]{};
+    char pendingModelId_[33]{};
+    uint8_t nextOpenId_ = 0, pendingModelSlot_ = 0;
+    void openSlot(uint8_t slot, const ClockTime& now, const char* source);
+    void handleEvent(const SchedulerEvent& event, const char* source = nullptr);
 };

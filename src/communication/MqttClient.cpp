@@ -131,7 +131,7 @@ void MqttClient::flushQueue() {
     if (hasInFlight_ && mqtt.publish(inFlight_.topic,inFlight_.payload)) hasInFlight_=false;
 }
 
-void MqttClient::publishEvent(const SchedulerEvent& event, uint32_t sequence, const char* state, const char* refillSession) {
+void MqttClient::publishEvent(const SchedulerEvent& event, uint32_t sequence, const char* state, const char* refillSession, const char* source) {
     JsonDocument doc;
     doc["device_id"] = AppConfig::DEVICE_ID;
     doc["event"] = eventTypeName(event.type);
@@ -144,6 +144,7 @@ void MqttClient::publishEvent(const SchedulerEvent& event, uint32_t sequence, co
     doc["schema_version"] = 2;
     doc["boot_id"] = bootId_;
     doc["uptime_ms"] = millis();
+    if (source) doc["open_source"]=source;
     if (refillSession) doc["refill_session_id"]=refillSession;
     if (state) { doc["device_state"]=state; doc["device_local_minute"]=event.occurredMinute; doc["device_epoch_local"]=event.occurredEpoch; }
     char eventId[80]; snprintf(eventId, sizeof(eventId), "%s:%s:%lu", AppConfig::DEVICE_ID, bootId_, (unsigned long)sequence);
@@ -177,11 +178,12 @@ void MqttClient::publishEnvironment(float temperatureC, float humidityPercent, b
     publishKind("environment", payload);
 }
 
-void MqttClient::publishHeartbeat(const char* state, uint32_t sequence, uint16_t minute, uint32_t epoch) {
+void MqttClient::publishHeartbeat(const char* state, uint32_t sequence, uint16_t minute, uint32_t epoch, uint8_t ledMask) {
     JsonDocument doc;
     doc["device_id"] = AppConfig::DEVICE_ID; doc["status"] = wifi_.connected() ? "online" : "offline";
     doc["state"] = state; doc["seq"] = sequence;
     doc["boot_id"] = bootId_;
+    doc["led_mask"] = ledMask;
     if(barcode_[0]){doc["barcode"]=barcode_;doc["barcode_sequence"]=barcodeSequence_;}
     doc["uptime_ms"]=millis();
     doc["utc_synced"]=time(nullptr)>=1704067200;

@@ -36,7 +36,6 @@ void AppController::begin() {
 void AppController::update() {
     wifi_.update();
     mqtt_.update();
-    buttons_.update();
     buzzer_.update();
     const bool environmentUpdated=environment_.update();
 
@@ -72,23 +71,25 @@ void AppController::update() {
     scheduler_.update(now.dayKey, now.minuteOfDay, now.epoch);
     while (true) { SchedulerEvent event; if (!scheduler_.takeEvent(event)) break; handleEvent(event); }
 
+    if (pendingModelSlot_) {
+        openSlot(pendingModelSlot_, now, "model");
+        mqtt_.publishCommandResult(pendingModelId_, "OPEN_SLOT", true, nullptr, 0);
+        pendingModelSlot_ = 0;
+    }
     for (uint8_t slot = 1; slot <= 3; ++slot) {
         if (buttons_.wasPressed(slot)) {
-            panel_.select(slot);
-            if (refillWindow_.allows(slot,static_cast<uint32_t>(time(nullptr)),millis())) {
-                SchedulerEvent event{EventType::REFILL_OPEN,slot,"REFILL",now.minuteOfDay,now.minuteOfDay,0,now.dayKey,now.epoch,now.epoch};
-                mqtt_.publishEvent(event,++sequence_,state_,refillWindow_.id());
-                continue; // Refill access must never complete a medication occurrence.
-            }
-            scheduler_.recordSlotOpen(slot, now.dayKey, now.minuteOfDay, now.epoch);
-            while (true) { SchedulerEvent event; if (!scheduler_.takeEvent(event)) break; handleEvent(event); }
+            openSlot(slot, now, "button");
         }
     }
 
     if (incidentActive_ && millis()-incidentStarted_>=10000) incidentActive_=false;
     const bool needsAttention=scheduler_.hasActiveReminder() || incidentActive_;
-    for (uint8_t slot=1;slot<=3;++slot) leds_.setSlot(slot,!alertSilenced_ &&
-        (scheduler_.slotReminding(slot) || (incidentActive_ && incidentSlot_==slot)));
+    uint8_t ledMask = 0;
+    for (uint8_t slot=1;slot<=3;++slot) {
+        const bool lit = !alertSilenced_ && (scheduler_.slotReminding(slot) || (incidentActive_ && incidentSlot_==slot));
+        leds_.setSlot(slot, lit);
+        if (lit) ledMask |= 1u << (slot - 1);
+    }
     if (needsAttention && !alertSilenced_) { if (!buzzer_.isActive()) buzzer_.start(); }
     else if (buzzer_.isActive()) buzzer_.stop();
     state_=(incidentActive_ || scheduler_.hasOverdueReminder()) ? "ALERT" :
@@ -97,10 +98,11 @@ void AppController::update() {
     const bool connected=mqtt_.connected();
     const bool reconnected=connected && !wasConnected_;
     wasConnected_=connected;
-    if (statusDirty_ || reconnected || strcmp(state_,lastPublishedState_) || millis() - lastHeartbeat_ >= AppConfig::HEARTBEAT_MS) {
+    if (statusDirty_ || reconnected || ledMask != lastLedMask_ || strcmp(state_,lastPublishedState_) || millis() - lastHeartbeat_ >= AppConfig::HEARTBEAT_MS) {
         lastHeartbeat_ = millis();
         lastPublishedState_=state_; statusDirty_=false;
-        mqtt_.publishHeartbeat(state_, ++sequence_,now.minuteOfDay,now.epoch);
+        lastLedMask_ = ledMask;
+        mqtt_.publishHeartbeat(state_, ++sequence_,now.minuteOfDay,now.epoch, ledMask);
     }
     const auto reading = environment_.reading();
     bool storageChanged=false;
@@ -122,7 +124,18 @@ void AppController::update() {
     }
 }
 
-void AppController::handleEvent(const SchedulerEvent& event) {
+void AppController::openSlot(uint8_t slot, const ClockTime& now, const char* source) {
+    panel_.select(slot);
+    if (refillWindow_.allows(slot,static_cast<uint32_t>(time(nullptr)),millis())) {
+        SchedulerEvent event{EventType::REFILL_OPEN,slot,"REFILL",now.minuteOfDay,now.minuteOfDay,0,now.dayKey,now.epoch,now.epoch};
+        mqtt_.publishEvent(event,++sequence_,state_,refillWindow_.id(), source);
+        return;
+    }
+    scheduler_.recordSlotOpen(slot, now.dayKey, now.minuteOfDay, now.epoch);
+    while (true) { SchedulerEvent event; if (!scheduler_.takeEvent(event)) break; handleEvent(event, source); }
+}
+
+void AppController::handleEvent(const SchedulerEvent& event, const char* source) {
     if (event.type == EventType::REMINDER_STARTED || event.type == EventType::MISSED ||
         event.type == EventType::TAKEN_ON_TIME || event.type == EventType::TAKEN_LATE) {
         const auto& ledger = scheduler_.ledger();
@@ -138,7 +151,7 @@ void AppController::handleEvent(const SchedulerEvent& event) {
     }
     state_=(incidentActive_ || scheduler_.hasOverdueReminder()) ? "ALERT" : scheduler_.hasActiveReminder() ? "REMINDING" : "IDLE";
     statusDirty_=true;
-    mqtt_.publishEvent(event, ++sequence_,state_);
+    mqtt_.publishEvent(event, ++sequence_,state_,nullptr,source);
 }
 
 void AppController::handleCommand(void* context, const char* payload) {
@@ -150,6 +163,23 @@ void AppController::handleCommandPayload(const char* payload) {
     if (deserializeJson(doc, payload)) return;
     const char* command = doc["command"] | "";
     const char* commandId = doc["command_id"] | "";
+    if (!strcmp(command, "OPEN_SLOT")) {
+        const uint8_t slot = doc["slot_id"] | 0;
+        const bool valid = slot >= 1 && slot <= 3 && strlen(commandId) == 32;
+        if (valid) {
+            for (const auto& seen : openIds_) {
+                if (!strcmp(seen, commandId)) {
+                    mqtt_.publishCommandResult(commandId, command, true, nullptr, 0);
+                    return;
+                }
+            }
+            strlcpy(openIds_[nextOpenId_], commandId, sizeof(openIds_[0]));
+            nextOpenId_ = (nextOpenId_ + 1) % 8;
+            pendingModelSlot_ = slot;
+            strlcpy(pendingModelId_, commandId, sizeof(pendingModelId_));
+        } else mqtt_.publishCommandResult(commandId, command, false, nullptr, 0);
+        return;
+    }
     if (strcmp(command,"BEGIN_REFILL")==0 || strcmp(command,"END_REFILL")==0) {
         const char* session=doc["refill_session_id"] | "";
         bool accepted=false;

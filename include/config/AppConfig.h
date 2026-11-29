@@ -33,7 +33,7 @@ static_assert(sizeof(DEVICE_ID)>1 && sizeof(DEVICE_ID)<=33 && validDeviceId(DEVI
 #if defined(PILLBOX_MQTT_HOST)
 constexpr char MQTT_HOST[] = PILLBOX_MQTT_HOST;
 #elif defined(PILLBOX_SIMULATION)
-constexpr char MQTT_HOST[] = "test.mosquitto.org";
+constexpr char MQTT_HOST[] = "host.wokwi.internal";
 #else
 constexpr char MQTT_HOST[] = "192.168.1.100";
 #endif

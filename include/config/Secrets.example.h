@@ -5,7 +5,7 @@
 #define PILLBOX_SCHEDULE_PREFIX "" // PB01: empty; provisioned PB03: "PB03_"
 #define PILLBOX_WIFI_SSID "your-wifi"
 #define PILLBOX_WIFI_PASSWORD "your-password"
-#define PILLBOX_MQTT_HOST "test.mosquitto.org"
+#define PILLBOX_MQTT_HOST "host.wokwi.internal"
 #define PILLBOX_MQTT_PORT 1883
 #define PILLBOX_MQTT_USER ""
 #define PILLBOX_MQTT_PASSWORD ""
