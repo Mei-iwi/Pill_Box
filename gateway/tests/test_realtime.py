@@ -1,10 +1,13 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from gateway.app import create_app
 from gateway.db import connect
-from gateway.mqtt_service import store_message, validate_message
+from gateway.mqtt_service import on_message, store_message, validate_message
 
 
 class RealtimeTests(unittest.TestCase):
@@ -15,6 +18,29 @@ class RealtimeTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_wokwi_clock_reply_requires_live_request_and_device_confirmation(self):
+        client = Mock()
+        client.publish.return_value.rc = 0
+        config = dict(db_path=self.path, registered_only=True, wokwi_utc=True)
+        heartbeat = dict(device_id="PB01", boot_id="wokwi", seq=8, status="online",
+                         request_utc=True, utc_synced=False)
+        packet = SimpleNamespace(topic="pillbox/PB01/heartbeat", payload=json.dumps(heartbeat), retain=False)
+        with patch("gateway.mqtt_service.time.time_ns", return_value=1800000000123000000):
+            on_message(client, config, packet)
+        topic, body = client.publish.call_args.args
+        self.assertEqual(topic, "pillbox/PB01/command")
+        self.assertEqual(json.loads(body), dict(command="WOKWI_UTC", boot_id="wokwi", seq=8, utc_ms=1800000000123))
+        self.assertFalse(self.api.get("/api/devices/PB01/live").json["device"]["utc_synced"])
+        client.reset_mock()
+        packet.retain = True
+        on_message(client, config, packet)
+        packet.retain = False
+        on_message(client, dict(config, wokwi_utc=False), packet)
+        packet.payload = json.dumps(dict(heartbeat, seq=9, request_utc=False, utc_synced=True))
+        on_message(client, config, packet)
+        client.publish.assert_not_called()
+        self.assertTrue(self.api.get("/api/devices/PB01/live").json["device"]["utc_synced"])
 
     def status(self, seq, boot="boot-a", **extra):
         store_message(

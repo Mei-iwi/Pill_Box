@@ -8,6 +8,7 @@
 #include <esp_system.h>
 #include <RTClib.h>
 #include <time.h>
+#include <sys/time.h>
 
 #if PILLBOX_MQTT_TLS
 #include <WiFiClientSecure.h>
@@ -57,7 +58,27 @@ void MqttClient::update() {
     xSemaphoreTake(mutex_,portMAX_DELAY);
     if (commands_.size()) { command=commands_.front(); commands_.pop(); available=true; }
     xSemaphoreGive(mutex_);
-    if (available && handler_) handler_(context_,command.payload);
+    if (!available) return;
+#ifdef PILLBOX_SIMULATION
+    JsonDocument reply;
+    if (!deserializeJson(reply,command.payload) && !strcmp(reply["command"] | "", "WOKWI_UTC")) {
+        const uint32_t elapsed = millis() - clockRequestAt_;
+        if (!clockRequestPending_ || elapsed > 4000 || strcmp(reply["boot_id"] | "", bootId_) ||
+            !reply["seq"].is<uint32_t>() || reply["seq"].as<uint32_t>() != clockRequestSeq_ ||
+            !reply["utc_ms"].is<uint64_t>()) return;
+        const uint64_t stamp = reply["utc_ms"].as<uint64_t>();
+        if (stamp < 1704067200000ULL || stamp >= 4102444800000ULL) return;
+        clockRequestPending_ = false;
+        const uint64_t nowMs = stamp + elapsed / 2;
+        struct timeval tv{};
+        tv.tv_sec = nowMs / 1000;
+        tv.tv_usec = (nowMs % 1000) * 1000;
+        const bool firstSync = time(nullptr) < 1704067200;
+        if (settimeofday(&tv, nullptr) == 0 && firstSync) Serial.println("UTC synchronized with local gateway");
+        return;
+    }
+#endif
+    if (handler_) handler_(context_,command.payload);
 }
 
 void MqttClient::networkTask(void* context) {
@@ -187,6 +208,14 @@ void MqttClient::publishHeartbeat(const char* state, uint32_t sequence, uint16_t
     if(barcode_[0]){doc["barcode"]=barcode_;doc["barcode_sequence"]=barcodeSequence_;}
     doc["uptime_ms"]=millis();
     doc["utc_synced"]=time(nullptr)>=1704067200;
+#ifdef PILLBOX_SIMULATION
+    if (!PILLBOX_MQTT_TLS && !strcmp(AppConfig::MQTT_HOST, "host.wokwi.internal")) {
+        clockRequestSeq_ = sequence;
+        clockRequestAt_ = millis();
+        clockRequestPending_ = true;
+        doc["request_utc"] = true;
+    }
+#endif
     doc["wifi_rssi"]=WiFi.RSSI();
     doc["ip_address"]=WiFi.localIP().toString();
     if (minute<1440) { doc["device_local_minute"]=minute; doc["device_epoch_local"]=epoch; }

@@ -2,7 +2,7 @@ import ssl
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from gateway.app import create_app
 from gateway.db import connect
@@ -41,6 +41,17 @@ class CareWorkflowTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_wokwi_refill_leaves_room_for_clock_drift(self):
+        with patch.dict("os.environ", {"PILLBOX_WOKWI_UTC": "1", "PILLBOX_DEPLOYMENT": ""}):
+            _, result = self.begin()
+        with connect(self.path) as db:
+            session = db.execute(
+                "SELECT duration_seconds, expires_at FROM refill_sessions WHERE session_id=?",
+                (result["session_id"],),
+            ).fetchone()
+        self.assertEqual(session["duration_seconds"], 270)
+        self.assertEqual(session["expires_at"], result["expires_at"])
 
     def verify(self):
         return self.api.post(

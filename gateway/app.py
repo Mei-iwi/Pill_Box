@@ -296,12 +296,15 @@ def create_app(test_config=None):
                     for row in db.execute(
                         """SELECT DISTINCT r.slot_id FROM medication_events r
                            WHERE r.device_id=? AND r.boot_id=? AND r.event='REMINDER_STARTED'
-                           AND r.slot_id BETWEEN 1 AND 3 AND NOT EXISTS (
+                           AND r.slot_id BETWEEN 1 AND 3
+                           AND (r.seq > ? OR (? & (1 << (r.slot_id - 1))) != 0)
+                           AND NOT EXISTS (
                                SELECT 1 FROM medication_events e
                                WHERE e.device_id=r.device_id AND e.boot_id=r.boot_id
                                AND e.slot_id=r.slot_id AND e.occurrence_id IS r.occurrence_id AND e.seq>r.seq
                                AND e.event IN ('TAKEN_ON_TIME','TAKEN_LATE','MISSED'))""",
-                        (device_id, device["boot_id"]),
+                        (device_id, device["boot_id"], device["led_mask_seq"] if device["led_mask_seq"] is not None else -1,
+                         device["led_mask"] or 0),
                     ):
                         reminder_mask |= 1 << (row["slot_id"] - 1)
                 result = {

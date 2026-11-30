@@ -2,6 +2,7 @@ import json
 import logging
 import math
 import sqlite3
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -252,6 +253,7 @@ def touch_device(db, message, state=None, status="online", storage=None):
                 state=None,
                 storage_status="PENDING",
                 led_mask=None,
+                led_mask_seq=None,
                 device_uptime_ms=None,
                 device_local_minute=None,
                 device_epoch_local=None,
@@ -259,6 +261,8 @@ def touch_device(db, message, state=None, status="online", storage=None):
             )
         if seq is not None:
             fields["last_seq"] = seq
+        if "led_mask" in message:
+            fields["led_mask_seq"] = seq
         if state is not None:
             fields["state"] = state
         if storage is not None:
@@ -504,6 +508,13 @@ def on_message(client, userdata, message):
             userdata.get("db_path"),
             userdata.get("registered_only", False),
         )
+        if (userdata.get("wokwi_utc") and message.topic.endswith("/heartbeat")
+                and not message.retain and parsed.get("request_utc") is True
+                and parsed.get("boot_id") and type(parsed.get("seq")) is int):
+            publish_command(client, parsed["device_id"], {
+                "command": "WOKWI_UTC", "boot_id": parsed["boot_id"],
+                "seq": parsed["seq"], "utc_ms": time.time_ns() // 1_000_000,
+            })
     except ValueError as exc:
         LOGGER.warning("Rejected MQTT message: %s", exc)
     except sqlite3.Error:
@@ -543,6 +554,7 @@ def start_mqtt(db_path, host, port, client_id=None):
     client.user_data_set(
         {
             "db_path": db_path,
+            "wokwi_utc": os.getenv("PILLBOX_WOKWI_UTC") == "1" and os.getenv("PILLBOX_DEPLOYMENT") != "care",
             "registered_only": os.getenv("PILLBOX_DEPLOYMENT") == "care"
             or os.getenv("PILLBOX_REQUIRE_REGISTERED_DEVICES") == "1",
         }

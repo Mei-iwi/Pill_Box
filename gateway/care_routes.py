@@ -1,6 +1,7 @@
 """Authorized refill windows and the central care alert queue."""
 
 import json
+import os
 import secrets
 from datetime import datetime, timezone
 
@@ -112,7 +113,11 @@ def register_care_routes(app, page_data):
             expiry_epoch = int(
                 datetime.fromisoformat(verification["expires_at"]).timestamp()
             )
-            duration = expiry_epoch - int(now.timestamp())
+            now_epoch = int(now.timestamp())
+            if os.getenv("PILLBOX_WOKWI_UTC") == "1" and os.getenv("PILLBOX_DEPLOYMENT") != "care":
+                # Leave room for a Wokwi clock that runs behind wall time between heartbeats.
+                expiry_epoch = min(expiry_epoch, now_epoch + 270)
+            duration = expiry_epoch - now_epoch
             if duration < 1:
                 return jsonify(result="VERIFICATION_EXPIRED"), 409
             sid, cid = secrets.token_hex(16), secrets.token_hex(16)

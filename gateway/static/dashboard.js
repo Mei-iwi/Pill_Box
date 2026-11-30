@@ -124,7 +124,7 @@ async function api(url, body) {
         'caregiver role required': 'Chức năng dành cho người chăm sóc.',
         'MQTT broker unavailable': 'Chưa kết nối được thiết bị. Vui lòng thử lại.',
         'device must be online before refill': 'Hộp cần trực tuyến trước khi bắt đầu nạp.',
-        'device must synchronize UTC before refill': 'Hộp chưa đồng bộ giờ UTC. Giữ simulator chạy và thử lại sau heartbeat.',
+        'device must synchronize UTC before refill': 'Thử lại khi dòng thông tin ngăn hiển thị “UTC đã đồng bộ”.',
         'refill session already exists': 'Đã có phiên nạp. Kết thúc phiên hoặc chờ hết hạn rồi xác minh lại.',
         'valid verification required before confirm': 'Vui lòng xác minh lại trước khi nạp.'
       }[data.error]) || data.error || 'Không thể tải dữ liệu.');
@@ -161,6 +161,10 @@ function renderRefillContext() {
   const slot = Number($('#slot').value);
   const assignment = currentSlots.find(item => item.slot_id === slot);
   $('#refill-context').textContent = 'Hộp ' + selected() + ' · Ngăn ' + slot + ' · ' + (assignment ? (assignment.medication_name || assignment.medication_code) + ' (' + assignment.medication_code + ')' : 'Chưa gán');
+  if (latestSnapshot && !latestSnapshot.session.local_simulation) {
+    const board = latestSnapshot.device;
+    $('#refill-context').textContent += ' · ' + (board.status !== 'online' ? 'Hộp ngoại tuyến' : board.utc_synced ? 'UTC đã đồng bộ' : 'Đang chờ UTC');
+  }
 }
 function updateSelectedSlot() {
   const assignment = currentSlots.find(item => item.slot_id === selectedSlot);
@@ -211,8 +215,10 @@ function renderRefillSession(session) {
   $('#confirm').disabled = !fresh || !['ACTIVE','CLOSED'].includes(session.status) || session.opened_count<1;
   const text = !fresh ? 'Phiên nạp đã hết hạn.' : session.status==='PENDING' ? 'Đang chờ thiết bị cho phép nạp…' :
     session.status==='ACTIVE' ? 'Được phép nạp ngăn '+session.slot_id+(session.opened_count ? ' · Đã ghi nhận mở ngăn.' : ' · Hãy mở đúng ngăn.') :
-    awaitingClose ? 'Chờ thiết bị kết thúc phiên; có thể gửi lại yêu cầu hoặc chờ tự hết hạn.' : session.status==='CLOSED' ? 'Thiết bị đã kết thúc phiên nạp.' : 'Thiết bị từ chối phiên nạp. Kiểm tra đồng bộ giờ UTC và xác minh lại.';
-  message('#refill-session',text);
+    awaitingClose ? 'Đang chờ thiết bị kết thúc phiên.' : session.status==='CLOSED' ? 'Thiết bị đã kết thúc phiên nạp.' :
+    latestSnapshot?.device.utc_synced ? 'Thiết bị từ chối yêu cầu mở phiên. Bấm Xác minh mã để tạo yêu cầu mới.' :
+    'Hãy chờ UTC đã đồng bộ, rồi bấm Xác minh mã để thử lại.';
+  message('#refill-session',text,!fresh || session.status==='REJECTED' ? 'danger' : '');
 }
 function renderCareAlerts(result) {
   const entries=result?.items || [];
@@ -438,7 +444,7 @@ async function load() {
     if (snapshot.reminder_mask == null) {
       const board = snapshot.device;
       snapshot.reminder_mask = board.status === 'online' && board.state === 'REMINDING'
-        ? board.led_mask || occurrences.items.reduce((mask, row) =>
+        ? board.led_mask ?? occurrences.items.reduce((mask, row) =>
           row.current_outcome === 'PENDING' ? mask | (1 << (row.slot_id - 1)) : mask, 0) : 0;
     }
     document.querySelectorAll('[data-play-drawer]').forEach(button => {
@@ -451,11 +457,11 @@ async function load() {
     if (!session.local_simulation) {
       const board = snapshot.device;
       const online = board.status === 'online';
-      const mask = online ? board.led_mask : 0;
+      const mask = online ? (board.led_mask | snapshot.reminder_mask) : 0;
       const minute = board.device_local_minute;
       const clock = online && Number.isInteger(minute)
         ? [Math.floor(minute / 60), minute % 60].map(n => String(n).padStart(2, '0')).join(':') : '--:--';
-      const active = [1, 2, 3].filter(slot => (mask | snapshot.reminder_mask) & (1 << (slot - 1)));
+      const active = [1, 2, 3].filter(slot => mask & (1 << (slot - 1)));
       const state = online ? labels[board.state] || 'Chờ trạng thái' : 'Ngoại tuyến';
       snapshot.panel = {clock, mask, state: state + (active.length ? ' · Ngăn ' + active.join(', ') : '')};
       const last = snapshot.recent?.[0];

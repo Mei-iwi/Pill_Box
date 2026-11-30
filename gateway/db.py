@@ -103,6 +103,7 @@ def migrate(db):
             "utc_synced": "INTEGER NOT NULL DEFAULT 0",
             "wifi_rssi": "INTEGER",
             "led_mask": "INTEGER",
+            "led_mask_seq": "INTEGER",
             "ip_address": "TEXT",
         },
         "schedules": {"medication_code": "TEXT"},

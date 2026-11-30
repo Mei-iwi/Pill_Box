@@ -61,7 +61,13 @@ class GatewayTests(unittest.TestCase):
         emit("heartbeat", 1, "new", state="REMINDING", led_mask=0)
         emit("event", 2, "new", event="REMINDER_STARTED", device_state="REMINDING", **occurrence)
         self.assertEqual(light(), 1)
-        emit("event", 3, "new", event="TAKEN_ON_TIME", device_state="ALERT", **occurrence)
+        emit("heartbeat", 5, "new", state="REMINDING", led_mask=0)
+        self.assertEqual(light(), 0)
+        emit("heartbeat", 4, "new", state="REMINDING", led_mask=1)
+        self.assertEqual(light(), 0)
+        emit("heartbeat", 6, "new", state="ALERT", led_mask=1)
+        self.assertEqual(light(), 1)
+        emit("event", 7, "new", event="TAKEN_ON_TIME", device_state="ALERT", **occurrence)
         self.assertEqual(light(), 0)
 
     def test_valid_event_and_duplicate(self):

@@ -32,6 +32,10 @@ private:
     char bootId_[24] = {};
     char barcode_[49] = {};
     uint32_t barcodeSequence_ = 0;
+#ifdef PILLBOX_SIMULATION
+    uint32_t clockRequestSeq_ = 0, clockRequestAt_ = 0;
+    bool clockRequestPending_ = false;
+#endif
     struct Pending { char topic[80]; char payload[1024]; };
     EventBuffer<Pending,16> queue_;
     EventBuffer<Pending,4> telemetry_;
